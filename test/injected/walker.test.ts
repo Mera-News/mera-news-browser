@@ -1,0 +1,150 @@
+/** @jest-environment jsdom */
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+export {};
+type Msg = any;
+let posts: Msg[];
+let reply: (m: Msg) => any;
+let ioCallback: ((l: any[]) => void) | undefined;
+
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+const upper = (m: Msg) => m.type === 'page' ? { translate: true } : { items: m.items.map((i: Msg) => ({ id: i.id, text: i.text.toUpperCase() })) };
+
+// Each load re-runs the script in the same window: undo what the previous run installed.
+const realPush = history.pushState, realReplace = history.replaceState;
+const listeners: [string, any][] = [];
+const realAdd = window.addEventListener.bind(window);
+window.addEventListener = ((t: string, l: any, o?: any) => { listeners.push([t, l]); realAdd(t, l, o); }) as any;
+const observers: MutationObserver[] = [];
+const RealMO = window.MutationObserver;
+(window as any).MutationObserver = (globalThis as any).MutationObserver = class extends RealMO { constructor(cb: any) { super(cb); observers.push(this); } };
+function reset() {
+  listeners.splice(0).forEach(([t, l]) => window.removeEventListener(t, l));
+  observers.splice(0).forEach((o) => o.disconnect());
+  history.pushState = realPush; history.replaceState = realReplace;
+}
+
+async function load(html: string, opts: { io?: boolean; reply?: (m: Msg) => any } = {}) {
+  reset();
+  jest.resetModules();
+  jest.useFakeTimers();
+  document.documentElement.lang = 'de';
+  document.body.innerHTML = html;
+  posts = [];
+  reply = opts.reply ?? upper;
+  ioCallback = undefined;
+  (window as any).__meraPost = (_c: string, m: Msg) => { posts.push(m); return Promise.resolve(reply(m)); };
+  (globalThis as any).__meraPost = (window as any).__meraPost;
+  if (opts.io) (globalThis as any).IntersectionObserver = class { constructor(cb: any) { ioCallback = cb; } observe() {} disconnect() {} };
+  else delete (globalThis as any).IntersectionObserver;
+  require('../../src/injected/walker');
+  await flush();
+}
+const batches = () => posts.filter((p) => p.type === 'batch');
+const texts = () => [...document.body.querySelectorAll('p, span, div')].map((e) => e.textContent);
+
+afterEach(() => { reset(); jest.useRealTimers(); });
+
+test('sends the page message with language and sample, then translates preserving whitespace', async () => {
+  await load('<p> hallo welt </p>');
+  expect(posts[0]).toMatchObject({ type: 'page', lang: 'de', url: location.href });
+  expect(posts[0].sample).toContain('hallo welt');
+  expect(document.querySelector('p')!.textContent).toBe(' HALLO WELT ');
+});
+
+test('skips the listed elements, hidden ones and payment forms', async () => {
+  await load(`<p>ok text</p><script>var a='script text'</script><style>.a{}</style><noscript>noscript text</noscript>
+    <code>code text</code><pre>pre text</pre><svg><text>svg text</text></svg><math>math text</math>
+    <textarea>textarea text</textarea><select><option>option text</option></select>
+    <div contenteditable>editable text</div><div translate="no">no text</div><div class="notranslate">cls text</div>
+    <div aria-hidden="true">aria text</div><div style="display:none">hidden text</div><div style="visibility:hidden">invis text</div>
+    <form><input type="password"><span>pw text</span></form><form><input autocomplete="cc-number"><span>cc text</span></form>
+    <form><input name="cardnumber"><span>card text</span></form><span>12 - 3</span><span>   </span>`);
+  expect(batches()[0].items.map((i: Msg) => i.text)).toEqual(['ok text']);
+});
+
+test('sends visible nodes first, then the rest in document order', async () => {
+  await load('<p id="a">first</p><p id="b">second</p><p id="c">third</p>', { io: true });
+  expect(batches()).toHaveLength(0); // waits for the first intersection report
+  ioCallback!([{ target: document.getElementById('c'), isIntersecting: true }]);
+  await flush();
+  expect(batches()[0].items.map((i: Msg) => i.text)).toEqual(['third', 'first', 'second']);
+});
+
+test('queues text added later after the debounce', async () => {
+  await load('<p>eins</p>');
+  const p = document.createElement('p');
+  p.textContent = 'zwei';
+  document.body.append(p);
+  await flush();
+  jest.advanceTimersByTime(299);
+  await flush();
+  expect(batches()).toHaveLength(1);
+  jest.advanceTimersByTime(2);
+  await flush();
+  expect(batches()[1].items.map((i: Msg) => i.text)).toEqual(['zwei']);
+  expect(p.textContent).toBe('ZWEI');
+});
+
+test('ignores a reply for a stale docId', async () => {
+  await load('<p>hallo</p>');
+  history.pushState({}, '', '/other'); // new document, new page message
+  document.body.innerHTML = '<p>hallo</p>';
+  await flush();
+  const first = posts.filter((p) => p.type === 'page');
+  expect(first).toHaveLength(2);
+  expect(first[0].docId).not.toBe(first[1].docId);
+});
+
+test('a reply that arrives after the document changed is dropped', async () => {
+  let release!: (v: any) => void;
+  await load('<p>hallo</p>', { reply: (m) => m.type === 'batch' ? new Promise((r) => { release = r; }) : { translate: true } });
+  reply = () => ({ translate: false });
+  window.dispatchEvent(new Event('popstate'));
+  await flush();
+  release({ items: [{ id: 0, text: 'LATE' }] });
+  await flush();
+  expect(document.querySelector('p')!.textContent).toBe('hallo');
+});
+
+test('setEnabled(false) restores originals and setEnabled(true) re-applies', async () => {
+  await load('<p>hallo</p>');
+  const w = (window as any).__meraTranslate;
+  w.setEnabled(false);
+  expect(document.querySelector('p')!.textContent).toBe('hallo');
+  w.setEnabled(true);
+  await flush();
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
+});
+
+test('does not overwrite a node the page changed while a batch was in flight', async () => {
+  let release!: (v: any) => void;
+  await load('<p>hallo</p>', { reply: (m) => m.type === 'batch' ? new Promise((r) => { release = r; }) : { translate: true } });
+  const p = document.querySelector('p')!;
+  p.firstChild!.nodeValue = 'neu';
+  release({ items: [{ id: 0, text: 'HALLO' }] });
+  await flush();
+  expect(p.textContent).toBe('neu');
+});
+
+test('respects batch limits: 40 items, 2000 chars, one batch in flight', async () => {
+  const html = Array.from({ length: 100 }, (_, i) => `<p>wort ${i}</p>`).join('') + `<p>${'a'.repeat(2001)}</p>`;
+  await load(html);
+  const b = batches();
+  expect(b.map((x) => x.items.length)).toEqual([40, 40, 20]);
+  expect(posts.some((p) => p.items?.some((i: Msg) => i.text.length > 2000))).toBe(false);
+  let inflight = 0, max = 0;
+  await load(html);
+  reply = (m) => m.type === 'page' ? { translate: true } : (inflight++, max = Math.max(max, inflight), Promise.resolve({ items: [] }).then((r) => (inflight--, r)));
+  window.dispatchEvent(new Event('popstate'));
+  await flush();
+  expect(max).toBe(1);
+});
+
+test('does nothing when the host declines', async () => {
+  await load('<p>hallo</p>');
+  reply = () => ({ translate: false });
+  window.dispatchEvent(new Event('popstate'));
+  await flush();
+  expect(batches()).toHaveLength(1);
+});
