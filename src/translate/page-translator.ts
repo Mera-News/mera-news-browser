@@ -11,12 +11,10 @@ export function createPageTranslator(
   const cache = new Map<string, string>(); // insertion order doubles as LRU order
   let enabled = getOptions().enabled;
   let doc: { id: string; source: string | null } | null = null;
-  let lastPage: any = null;
   const emit = (state: TranslationState) => onState({ state, source: doc?.source ?? undefined });
 
   async function page(d: any) {
     const o = getOptions();
-    lastPage = d;
     if (!enabled) { doc = { id: d.docId, source: null }; emit('off'); return { translate: false }; }
     doc = { id: d.docId, source: null };
     emit('detecting');
@@ -73,8 +71,8 @@ export function createPageTranslator(
     },
     setEnabled(on: boolean) {
       enabled = on;
-      if (on && lastPage && !doc?.source) void page(lastPage); // enabled after a page that was skipped as off
-      else emit(!on ? 'off' : doc?.source ? 'translating' : 'detecting');
+      // The walker re-sends 'page' after being enabled, which resolves the source.
+      emit(!on ? 'off' : doc?.source ? 'translating' : 'detecting');
     },
   };
 }

@@ -1,5 +1,5 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import { createElement, forwardRef, useImperativeHandle, useRef } from 'react';
+import { createElement, forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { Platform } from 'react-native';
 import { createBridge } from './bridge';
 import { CONSENT_SCRIPT, TRANSLATE_SCRIPT } from './injected/generated';
@@ -41,33 +41,45 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
   const consentHost = useRef(
     props.consent !== 'off' ? createConsentHost({ mode: props.consent, onConsent: (e) => p.current.onConsent?.(e) }) : null,
   ).current;
-  const url = useRef(props.initialUrl);
+
+  const setTranslationEnabled = (enabled: boolean) => {
+    translator?.setEnabled(enabled);
+    native.current?.evaluateInPage(`window.__meraTranslate && window.__meraTranslate.setEnabled(${enabled})`);
+  };
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) { firstRun.current = false; return; }
+    if (props.translation) setTranslationEnabled(props.translation.enabled);
+  }, [props.translation?.enabled]);
 
   useImperativeHandle(handle, () => ({
     goBack: () => native.current?.goBack(),
     goForward: () => native.current?.goForward(),
     reload: () => native.current?.reload(),
     stop: () => native.current?.stopLoading(),
-    setTranslationEnabled(enabled) {
-      translator?.setEnabled(enabled);
-      native.current?.evaluateInPage(`window.__meraTranslate && window.__meraTranslate.setEnabled(${enabled})`);
-    },
+    setTranslationEnabled,
   }));
 
+  // Every message gets exactly one reply so native frees its pending slot.
   async function onMessage(e: { nativeEvent: NativeMessage }) {
-    const m = bridge.accept(e.nativeEvent, top.current);
-    if (!m) return;
+    const ev = e.nativeEvent;
+    const m = bridge.accept(ev, top.current);
+    const reply = (seq: unknown, data: unknown) =>
+      native.current?.reply(ev.replyId, JSON.stringify({ seq, data: data ?? null }));
+    if (!m) { if (typeof ev?.replyId === 'string') native.current?.reply(ev.replyId, 'null'); return; }
+    let out: unknown = null;
     try {
-      const out = m.channel === 'page'
-        ? await translator?.handle(m.data)
-        : await consentHost?.handle(m.data, {
-          url: e.nativeEvent.isMainFrame && e.nativeEvent.origin === top.current ? url.current : e.nativeEvent.origin,
-          isMainFrame: e.nativeEvent.isMainFrame,
-        });
-      if (out != null) native.current?.reply(m.replyId, JSON.stringify({ seq: m.seq, data: out }));
+      if (m.channel === 'page') out = await translator?.handle(m.data);
+      else {
+        // Rules match on a path, so use the URL autoconsent reports when it belongs to this frame's origin.
+        const d = m.data as any;
+        const u = d?.type === 'init' && typeof d.url === 'string' && originOf(d.url) === ev.origin ? d.url : ev.origin + '/';
+        out = await consentHost?.handle(m.data, { url: u, isMainFrame: ev.isMainFrame });
+      }
     } catch {
-      // a failed handler means no reply; native drops the pending one
+      out = null;
     }
+    reply(m.seq, out);
   }
 
   const NativeView = getNativeView();
@@ -82,7 +94,6 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     onMessage,
     onNavigation: (e: any) => {
       top.current = originOf(e.nativeEvent.url);
-      url.current = e.nativeEvent.url;
       p.current.onNavigation?.(e.nativeEvent);
     },
     onExternalUrl: (e: any) => p.current.onExternalUrl?.(e.nativeEvent),

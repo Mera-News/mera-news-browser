@@ -12,8 +12,8 @@ export interface Accepted { channel: 'page' | 'consent'; seq: unknown; data: unk
 export function createBridge(opts: { android: boolean; now?: () => number }) {
   const now = opts.now ?? Date.now;
   const nodes = new Map<string, number>();
-  let windowStart = 0;
-  let inWindow = 0;
+  // Separate budgets so consent traffic from many frames cannot starve the page channel.
+  const win = { page: { start: 0, n: 0 }, consent: { start: 0, n: 0 } };
 
   function validPage(d: any): boolean {
     if (!d || typeof d !== 'object' || typeof d.docId !== 'string') return false;
@@ -34,15 +34,16 @@ export function createBridge(opts: { android: boolean; now?: () => number }) {
 
   return {
     accept(msg: NativeMessage, topOrigin: string | null): Accepted | null {
-      const t = now();
-      if (t - windowStart >= 1000) { windowStart = t; inWindow = 0; }
-      if (++inWindow > MAX_PER_SECOND) return null;
       if (!msg || typeof msg.data !== 'string' || typeof msg.replyId !== 'string') return null;
       let w: any;
       try { w = JSON.parse(msg.data); } catch { return null; }
       if (!w || typeof w !== 'object') return null;
       const channel = opts.android ? w.channel : msg.channel;
       if (channel !== 'page' && channel !== 'consent') return null;
+      const t = now();
+      const c = win[channel];
+      if (t - c.start >= 1000) { c.start = t; c.n = 0; }
+      if (++c.n > MAX_PER_SECOND) return null;
       if (channel === 'page') {
         // Android has one listener for every frame, so the page channel is trusted only from the top document.
         if (opts.android && (!msg.isMainFrame || !topOrigin || msg.origin !== topOrigin)) return null;

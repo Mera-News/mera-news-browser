@@ -41,6 +41,18 @@ test('rate cap per second', () => {
   expect(b.accept(msg('consent', {}), null)).not.toBeNull();
 });
 
+test('consent traffic does not use up the page budget', () => {
+  const b = createBridge({ android: false, now: () => 0 });
+  for (let i = 0; i < 150; i++) b.accept(msg('consent', {}), null);
+  expect(b.accept(msg('page', page), null)).not.toBeNull();
+});
+
+test('the exact string the iOS shim posts is accepted', () => {
+  const data = JSON.stringify({ seq: 3, channel: 'page', data: page });
+  expect(ios().accept({ channel: 'page', data, origin: 'https://a.com', isMainFrame: true, replyId: 'r' }, null))
+    .toEqual({ channel: 'page', seq: 3, data: page, replyId: 'r' });
+});
+
 test('unparseable, unknown channel and bad shapes are dropped', () => {
   const b = ios();
   expect(b.accept({ ...msg('page', page), data: 'nope' }, null)).toBeNull();

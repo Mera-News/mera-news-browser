@@ -81,6 +81,7 @@ test('disabled translates nothing and reports off; enabling resolves the page', 
   expect(s.states).toEqual(['off']);
   expect(await s.batch(['a'])).toBeNull();
   s.t.setEnabled(true);
-  await new Promise<void>((r) => setImmediate(() => r()));
+  expect(s.states.at(-1)).toBe('detecting');
+  expect(await s.page()).toEqual({ translate: true }); // the walker re-sends 'page' after being enabled
   expect(await s.batch(['a'])).toEqual({ items: [{ id: 0, text: 'A' }] });
 });
