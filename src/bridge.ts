@@ -11,7 +11,6 @@ export interface Accepted { channel: 'page' | 'consent'; seq: unknown; data: unk
 // One bridge per mounted view. topOrigin is the origin of the top document from the last onNavigation.
 export function createBridge(opts: { android: boolean; now?: () => number }) {
   const now = opts.now ?? Date.now;
-  const nodes = new Map<string, number>();
   // Separate budgets so consent traffic from many frames cannot starve the page channel.
   const win = { page: { start: 0, n: 0 }, consent: { start: 0, n: 0 } };
 
@@ -23,12 +22,8 @@ export function createBridge(opts: { android: boolean; now?: () => number }) {
     }
     if (d.type !== 'batch' || !Array.isArray(d.items) || d.items.length > MAX_ITEMS) return false;
     for (const i of d.items) {
-      if (!i || typeof i.id !== 'number' || typeof i.text !== 'string' || i.text.length > MAX_TEXT) return false;
+      if (!i || !Number.isInteger(i.id) || i.id < 0 || i.id >= MAX_NODES || typeof i.text !== 'string' || i.text.length > MAX_TEXT) return false;
     }
-    const total = (nodes.get(d.docId) ?? 0) + d.items.length;
-    if (total > MAX_NODES) return false;
-    if (nodes.size > 20) nodes.clear(); // a page that mints docIds endlessly only resets its own budget
-    nodes.set(d.docId, total);
     return true;
   }
 

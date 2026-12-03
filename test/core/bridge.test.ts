@@ -24,12 +24,13 @@ test.each([
   expect(ios().accept(msg('page', data), null) !== null).toBe(ok);
 });
 
-test('5000 nodes per docId, then dropped', () => {
+test('node ids must be integers in [0, 5000); re-sent ids never exhaust a budget', () => {
   let t = 0;
   const b = createBridge({ android: false, now: () => (t += 1000) });
-  for (let i = 0; i < 125; i++) expect(b.accept(msg('page', batch(40)), null)).not.toBeNull();
-  expect(b.accept(msg('page', batch(1)), null)).toBeNull();
-  expect(b.accept(msg('page', batch(1, 5, 'other')), null)).not.toBeNull();
+  for (let i = 0; i < 200; i++) expect(b.accept(msg('page', batch(40)), null)).not.toBeNull();
+  for (const id of [5000, -1, 1.5, NaN]) {
+    expect(b.accept(msg('page', { type: 'batch', docId: 'd', items: [{ id, text: 'x' }] }), null)).toBeNull();
+  }
 });
 
 test('rate cap per second', () => {

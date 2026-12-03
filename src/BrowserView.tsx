@@ -66,7 +66,13 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     const m = bridge.accept(ev, top.current);
     const reply = (seq: unknown, data: unknown) =>
       native.current?.reply(ev.replyId, JSON.stringify({ seq, data: data ?? null }));
-    if (!m) { if (typeof ev?.replyId === 'string') native.current?.reply(ev.replyId, 'null'); return; }
+    if (!m) {
+      if (typeof ev?.replyId !== 'string') return;
+      let seq: unknown = null; // echo seq so the Android shim settles the promise instead of throwing on null
+      try { seq = JSON.parse(ev.data)?.seq ?? null; } catch {}
+      reply(seq, null);
+      return;
+    }
     let out: unknown = null;
     try {
       if (m.channel === 'page') out = await translator?.handle(m.data);
