@@ -171,7 +171,7 @@ function newDoc(): void {
     mo ??= new MutationObserver(onMutations);
     mo.observe(body, { childList: true, subtree: true, characterData: true });
   }
-  const sample = ((body as HTMLElement).innerText ?? body?.textContent ?? '').slice(0, MAX_CHARS);
+  const sample = (body?.innerText ?? body?.textContent ?? '').slice(0, MAX_CHARS);
   const lang = document.documentElement.lang || document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || null;
   __meraPost('page', { type: 'page', docId: mine, url, lang, sample })
     .then((reply) => {
@@ -205,6 +205,7 @@ for (const k of ['pushState', 'replaceState'] as const) {
 }
 window.addEventListener('popstate', newDoc);
 window.addEventListener('pagehide', newDoc);
+window.addEventListener('pageshow', (e) => { if (e.persisted) newDoc(); }); // bfcache restore: pagehide dropped the docId
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', newDoc, { once: true });
 else newDoc();

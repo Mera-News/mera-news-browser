@@ -188,3 +188,25 @@ test('does nothing when the host declines', async () => {
   await flush();
   expect(batches()).toHaveLength(1);
 });
+
+test('a bfcache restore starts a fresh page and translates again', async () => {
+  await load('<p>hallo</p>');
+  window.dispatchEvent(new Event('pagehide'));
+  await flush();
+  const before = posts.filter((p) => p.type === 'page').length;
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  await flush();
+  expect(posts.filter((p) => p.type === 'page')).toHaveLength(before + 1);
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
+});
+
+test('sends the page message when the document has no body', async () => {
+  await load('<p>hallo</p>');
+  const body = document.body;
+  body.remove();
+  window.dispatchEvent(new Event('popstate'));
+  await flush();
+  document.documentElement.appendChild(body);
+  expect(posts.filter((p) => p.type === 'page')).toHaveLength(2);
+  expect(posts[posts.length - 1].sample).toBe('');
+});
