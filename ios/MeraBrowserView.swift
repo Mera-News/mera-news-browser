@@ -219,6 +219,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   }
 
   private func fail(_ webView: WKWebView, _ error: Error) {
+    guard webView === self.webView else { return }
     let e = error as NSError
     // -999 is a cancelled load; WebKit 102 is the load we cancelled for a download or handoff.
     if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }

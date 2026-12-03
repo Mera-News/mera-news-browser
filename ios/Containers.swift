@@ -60,10 +60,16 @@ enum Containers {
     pending.subtract(keep)
     for uuid in await WKWebsiteDataStore.allDataStoreIdentifiers {
       let id = uuid.uuidString.lowercased()
-      if !keep.contains(id) { await remove(id) }
+      if isOurs(uuid), !keep.contains(id) { await remove(id) }
     }
     await retryPending()
     return pending.count
+  }
+
+  /// True only for ids containerId produces (UUID version 5, RFC 4122 variant); other stores belong to the host app.
+  private static func isOurs(_ uuid: UUID) -> Bool {
+    let b = uuid.uuid
+    return (b.6 >> 4) == 5 && (b.8 >> 6) == 0b10
   }
 
   /// Returns true when the deletion has to wait.
@@ -82,7 +88,7 @@ enum Containers {
 
   static func wipeAll() async {
     if #available(iOS 17.0, *) {
-      for uuid in await WKWebsiteDataStore.allDataStoreIdentifiers { await remove(uuid.uuidString.lowercased()) }
+      for uuid in await WKWebsiteDataStore.allDataStoreIdentifiers where isOurs(uuid) { await remove(uuid.uuidString.lowercased()) }
       await retryPending()
     }
     await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
