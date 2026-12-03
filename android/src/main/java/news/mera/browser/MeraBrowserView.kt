@@ -35,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 // Gives pages one call, __meraPost(channel, data) -> Promise, over the meraBridge message listener.
 // The envelope carries a sequence number so the host's reply finds its promise; unanswered ones resolve to null.
 private const val SHIM = "(function(){if(window.__meraPost||!window.meraBridge)return;var p={},n=0;" +
-  "meraBridge.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}var r=p[m.seq];" +
+  "meraBridge.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}if(!m||typeof m!=='object')return;var r=p[m.seq];" +
   "if(r){delete p[m.seq];r(m.data===undefined?null:m.data)}};" +
   "window.__meraPost=function(c,d){return new Promise(function(res){var s=++n;p[s]=res;" +
   "setTimeout(function(){if(p[s]){delete p[s];res(null)}},60000);" +
@@ -63,6 +63,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   private var loading = false
   private var progress = 0.0
   private var ephemeralHost: String? = null
+  private var ephemeralCounted = false
   private val popups = ArrayList<Pair<Dialog, WebView>>()
   private val replies = ConcurrentHashMap<String, Pair<androidx.webkit.JavaScriptReplyProxy, Long>>()
 
@@ -77,10 +78,18 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     if (web == null) {
       if (container == null) return
       web = buildWebView(main = true).also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
-      if (container?.kind != "site") ephemeralHost = Uri.parse(target).host
+      if (container?.kind != "site") {
+        ephemeralHost = Uri.parse(target).host
+        if (!ephemeralCounted) { ephemeralCounted = true; Containers.ephemeralOpened() }
+      }
     }
     if (target != loadedUrl) {
       loadedUrl = target
+      // loadUrl skips shouldOverrideUrlLoading, so the same rules apply here.
+      val uri = Uri.parse(target)
+      val scheme = uri.scheme?.lowercase()
+      if (scheme != "http" && scheme != "https") { onExternalUrl(mapOf("url" to target, "reason" to "scheme")); return }
+      if (isHandedOff(uri.host)) { onExternalUrl(mapOf("url" to target, "reason" to "handoff")); return }
       web?.loadUrl(target)
     }
   }
@@ -106,11 +115,11 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     w.webViewClient = Client(main)
     w.webChromeClient = Chrome(main)
     w.setDownloadListener { u, _, _, _, _ -> onExternalUrl(mapOf("url" to u, "reason" to "download")) }
-    if (main) installScripts(w)
+    installScripts(w, main)
     return w
   }
 
-  private fun installScripts(w: WebView) {
+  private fun installScripts(w: WebView, main: Boolean) {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(w, "meraBridge", setOf("*")) { _, message, origin, isMainFrame, proxy ->
       if (message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
@@ -124,11 +133,12 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     val consent = consentScript?.let { SHIM + it }
     // Every frame would run this; only the top document may translate.
-    val translate = translateScript?.let { "if(window.top===window){" + SHIM + it + "\n}" }
+    // A popup's top frame would pass the main-frame origin check and hijack the docId, so popups get consent only.
+    val translate = translateScript?.takeIf { main }?.let { "if(window.top===window){" + SHIM + it + "\n}" }
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
       consent?.let { WebViewCompat.addDocumentStartJavaScript(w, it, setOf("*")) }
       translate?.let { WebViewCompat.addDocumentStartJavaScript(w, it, setOf("*")) }
-    } else {
+    } else if (main) {
       pageStartScripts = listOfNotNull(consent, translate)
     }
   }
@@ -290,7 +300,12 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     w.stopLoading()
     w.destroy()
     if (container?.kind == "site") return
-    // The ephemeral container: the profile itself goes at the next module start.
+    // The ephemeral profile is shared: wipe it only when the last ephemeral view goes.
+    if (ephemeralCounted) {
+      ephemeralCounted = false
+      if (!Containers.ephemeralClosed()) return
+    }
+    // The profile itself goes at the next module start.
     if (Containers.supportsProfiles) {
       ProfileStore.getInstance().getProfile(Containers.profileName(Containers.TMP))?.let {
         it.cookieManager.removeAllCookies(null)

@@ -19,6 +19,13 @@ internal object Containers {
   // and cannot tell us when a destroyed WebView released it, so these wait for the next process.
   private val loaded = HashSet<String>()
 
+  private var ephemeralLive = 0
+
+  @Synchronized fun ephemeralOpened() { ephemeralLive++ }
+
+  /** True when this was the last live ephemeral view, so the shared profile may be cleared. */
+  @Synchronized fun ephemeralClosed(): Boolean { ephemeralLive = maxOf(0, ephemeralLive - 1); return ephemeralLive == 0 }
+
   val supportsProfiles get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
   fun containerId(siteKey: String): String {
