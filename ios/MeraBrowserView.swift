@@ -90,7 +90,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   private func shim(_ handler: String, _ script: String) -> String {
     """
     (function(){var h=window.webkit.messageHandlers.\(handler),n=0;
-    window.__meraPost=function(c,d){return h.postMessage({seq:++n,channel:c,data:JSON.stringify(d)}).then(function(r){
+    window.__meraPost=function(c,d){return h.postMessage(JSON.stringify({seq:++n,channel:c,data:d})).then(function(r){
     if(r==null)return null;var p=JSON.parse(r);return p&&typeof p==='object'&&'seq' in p?p.data:p;});};})();
     \(script)
     """
@@ -146,9 +146,9 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   // MARK: Messages
 
   fileprivate func receive(_ message: WKScriptMessage, channel: String, reply: @escaping (Any?, String?) -> Void) {
-    guard let body = message.body as? [String: Any], let data = body["data"] as? String, pending.count < 256 else {
-      return reply(nil, nil)
-    }
+    guard let data = message.body as? String, pending.count < 256 else { return reply(nil, nil) }
+    // A popup shares this handler; its walker must not replace the main page's document id.
+    if channel == "page" && message.webView !== webView { return reply(nil, nil) }
     let id = UUID().uuidString
     pending[id] = reply
     DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
@@ -267,13 +267,14 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
 
   private func panel(_ webView: WKWebView, frame: WKFrameInfo, message: String, field: String? = nil,
                      actions: [(String, UIAlertAction.Style, (String?) -> Void)], cancelled: @escaping () -> Void) {
-    guard let top = topController() else { return cancelled() }
+    guard let top = topController(), !top.isBeingDismissed, !top.isBeingPresented else { return cancelled() }
     let alert = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
     if let field { alert.addTextField { $0.text = field } }
     for (title, style, done) in actions {
       alert.addAction(UIAlertAction(title: title, style: style) { _ in done(alert.textFields?.first?.text) })
     }
     top.present(alert, animated: true)
+    if alert.presentingViewController == nil { cancelled() }
   }
 
   public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
