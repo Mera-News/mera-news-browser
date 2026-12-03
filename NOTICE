@@ -1,0 +1,9 @@
+Copyright 2026 Mera Labs B.V.
+
+mera-news-browser is licensed under the Mozilla Public License 2.0 (see LICENSE).
+
+It bundles:
+- @duckduckgo/autoconsent, MPL-2.0, DuckDuckGo
+- tldts, MIT
+
+Their licence texts are in THIRD_PARTY_LICENSES.

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["MeraBrowserModule"] },
+  "android": { "modules": ["news.mera.browser.MeraBrowserModule"] }
+}

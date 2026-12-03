@@ -1,0 +1,41 @@
+{
+  "name": "mera-news-browser",
+  "version": "0.1.0",
+  "description": "An in-app browser for React Native with per-site storage, cookie-banner handling and page translation.",
+  "license": "MPL-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/Mera-News/mera-news-browser.git" },
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": ["src", "ios", "android", "expo-module.config.json", "LICENSE", "NOTICE", "THIRD_PARTY_LICENSES", "README.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "build:injected": "node scripts/build-injected.mjs"
+  },
+  "dependencies": {
+    "@duckduckgo/autoconsent": "18.17.0",
+    "tldts": "^7.4.18"
+  },
+  "peerDependencies": {
+    "expo": ">=58",
+    "react": ">=19",
+    "react-native": ">=0.88"
+  },
+  "devDependencies": {
+    "expo": "~58.0.22",
+    "expo-modules-core": "58.0.29",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "typescript": "6.0.3",
+    "jest": "^30.0.0",
+    "@types/jest": "^30.0.0",
+    "@types/react": "~19.3.0",
+    "babel-jest": "^30.0.0",
+    "@babel/core": "^7.26.0",
+    "@babel/preset-env": "^7.26.0",
+    "@babel/preset-typescript": "^7.26.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.0.0",
+    "jest-environment-jsdom": "^30.0.0"
+  }
+}
