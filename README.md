@@ -1,0 +1,199 @@
+# mera-news-browser
+
+An in-app browser for React Native (Expo modules) with per-site containers, on-device page translation through a translator you supply, and cookie banner handling. One native view wraps `WKWebView` on iOS and `WebView` on Android.
+
+It was built for, and is used by, the Mera News app.
+
+## What it does not do
+
+- Containers keep each site's cookies and storage apart. They do not stop all tracking: fingerprinting, IP address and cross-site requests inside a page are untouched.
+- It ships no translation engine and sends nothing anywhere itself. Translation runs through the `translate()` function you pass in.
+- Cookie banner handling follows the site's own buttons. A banner it does not recognise is left alone.
+
+## Platform support
+
+| Feature | Needs | Without it |
+|---|---|---|
+| Per-site containers | iOS 17+, or Android WebView with `MULTI_PROFILE` | All sites share the default store. `capabilities().siteContainers` is `false`. Ephemeral data is cleared per site where the platform allows it. |
+| Scripts at document start in every frame | iOS (always), or Android WebView with `DOCUMENT_START_SCRIPT` | On Android the scripts are injected when the page starts loading, so banners and text can show before they run, and banners inside iframes are not handled. |
+| Scripts apart from page scripts | iOS only | On Android the injected scripts share the page world. |
+
+Below iOS 17 the view still works, with no containers. The pod targets iOS 15.1 and up. `capabilities()` tells you what the device supports.
+
+## Install
+
+Expo:
+
+```sh
+npx expo install mera-news-browser
+npx expo prebuild
+```
+
+Run a development build. Expo Go cannot load the native module.
+
+Bare React Native:
+
+```sh
+npx install-expo-modules
+npm install mera-news-browser
+cd ios && pod install
+```
+
+Peer dependencies: `expo >= 58`, `react >= 19`, `react-native >= 0.88`.
+
+## Quick start
+
+```tsx
+import { Linking } from 'react-native';
+import { BrowserView, siteKeyOf, sweep } from 'mera-news-browser';
+
+// At app start, before any view mounts: drop containers for sites you no longer keep.
+sweep(['example.com']);
+
+export function Reader({ url }: { url: string }) {
+  return (
+    <BrowserView
+      initialUrl={url}
+      container={{ kind: 'site', key: siteKeyOf(url) }}
+      consent="reject"
+      handoffHosts={['accounts.google.com']}
+      onExternalUrl={(e) => Linking.openURL(e.url)}
+    />
+  );
+}
+```
+
+## API
+
+### `<BrowserView />`
+
+Props are read when the view mounts. Changing `container`, `consent`, or whether `translation` is set remounts the view. Other callbacks and `translation` fields are read live.
+
+| Prop | Type | |
+|---|---|---|
+| `initialUrl` | `string` | First page to load. |
+| `container` | `Container` | Where cookies and storage live. |
+| `consent` | `CookieMode` | Cookie banner handling. |
+| `translation` | `TranslationOptions` | Optional. Without it nothing is injected for translation. |
+| `handoffHosts` | `string[]` | Hosts (exact, or `*.example.com`) whose navigations are cancelled and sent to `onExternalUrl` with reason `handoff`. |
+| `onNavigation` | `(e: { url, title, loading, progress, canGoBack, canGoForward }) => void` | |
+| `onExternalUrl` | `(e: { url, reason: 'scheme' \| 'handoff' \| 'download' }) => void` | A non-web scheme, a handed-off host or a download. Open it yourself. |
+| `onPopupBlocked` | `(e: { url }) => void` | A new window with no user gesture. |
+| `onLoadError` | `(e: { url, code, description }) => void` | |
+| `onConsent` | `(e: ConsentEvent) => void` | |
+| `onTranslationState` | `(e: { state: TranslationState, source?: string }) => void` | |
+
+A new window opened by a tap opens in a sheet with the same configuration, so sign-in and payment popups work.
+
+Ref methods (`BrowserViewHandle`): `goBack()`, `goForward()`, `reload()`, `stop()`, `setTranslationEnabled(enabled: boolean)`. Turning translation off restores the original text without a reload.
+
+The view renders nothing when the native module is missing.
+
+### Functions
+
+- `capabilities()` returns `{ siteContainers, allFramesAtStart, isolatedWorld }`. All `false` when the native module is missing.
+- `sweep(keepSiteKeys: string[])` deletes every site container whose key is not in the list, plus the ephemeral one. Resolves `{ deferred }`: deletions that must wait because the store is in use. They are retried at the next start.
+- `wipeSite(key: string)` deletes one site's container now, or as soon as no view uses it. Resolves `{ deferred: boolean }`.
+- `wipeAll()` deletes every site container, the ephemeral container and the default store's website data.
+- `siteKeyOf(url: string)` returns the registrable domain (via tldts), or the hostname for IP addresses and `localhost`.
+- `isBrowserAvailable()` is `false` when the native module is missing.
+
+### Types
+
+```ts
+type CookieMode = 'off' | 'reject' | 'accept';
+type Container = { kind: 'site'; key: string } | { kind: 'ephemeral' };
+type TranslationState = 'off' | 'detecting' | 'skipped' | 'translating' | 'done' | 'error';
+interface PageInfo { url: string; declaredLanguage: string | null; sample: string; sourceHint?: string }
+interface TranslationOptions {
+  target: string; enabled: boolean; sourceHint?: string;
+  resolveSource(page: PageInfo): Promise<string | null>;
+  translate(texts: string[], source: string, target: string): Promise<(string | null)[]>;
+}
+interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' }
+```
+
+## Writing a translator
+
+You supply two functions.
+
+- `resolveSource(page)` returns the page's language code, or `null` to leave the page alone. `page.sample` is up to 2000 characters of visible text and `page.declaredLanguage` is the `lang` attribute. If the result is the same language as `target`, nothing is translated.
+- `translate(texts, source, target)` returns one result per input, in the same order. Return `null` for a text to keep the original. It is called for one batch at a time, up to 40 texts of up to 2000 characters each. A thrown error puts the state at `error` and keeps the original text. Results are cached by text, so repeated strings are translated once.
+
+Apple Translation, through a native module you write or install that exposes it:
+
+```ts
+import { AppleTranslate } from './apple-translate'; // your module
+
+translation={{
+  target: 'en', enabled: true,
+  resolveSource: async (p) => (await AppleTranslate.detect(p.sample)) ?? p.declaredLanguage,
+  translate: (texts, from, to) => AppleTranslate.translateBatch(texts, from, to), // string[] -> (string | null)[]
+}}
+```
+
+ML Kit, with `@react-native-ml-kit/translate-text` or similar and a language identification module:
+
+```ts
+translation={{
+  target: 'en', enabled: true,
+  resolveSource: async (p) => (await identify(p.sample)) ?? p.declaredLanguage,
+  translate: (texts, from, to) =>
+    Promise.all(texts.map((t) => TranslateText.translate({ text: t, sourceLanguage: from, targetLanguage: to }).catch(() => null))),
+}}
+```
+
+These are sketches. The package does not depend on either library.
+
+## Cookie banners
+
+- `off`: nothing is injected.
+- `reject`: runs the rules from [autoconsent](https://github.com/duckduckgo/autoconsent) that decline or minimise consent. Rules that only hide a banner are dropped.
+- `accept`: runs rules that click the site's own accept button. Rules that only hide a banner are dropped.
+
+`onConsent` reports each banner it handled once per page, with the banner vendor's name in `cmp`.
+
+Accepting cookies for a user can have legal consequences in your market. Check your own position before you ship `accept`.
+
+Rules come from autoconsent. A banner that is not handled is a rule problem for that project.
+
+## Containers
+
+Each container has an id: the first 16 bytes of `SHA-256("mera-news-browser:v1:" + key)`, formatted as a UUID. The module never stores your key, only the id.
+
+- iOS 17+: one `WKWebsiteDataStore` per id. Ephemeral uses a non-persistent store.
+- Android with `MULTI_PROFILE`: one WebView profile per id. The ephemeral profile is emptied when the view goes away and deleted at the next start.
+- Otherwise the default store is shared.
+
+Call `sweep()` at app start, before any view mounts, with the site keys you still want. Call `wipeSite()` when the user clears one site and `wipeAll()` for everything. Android cannot delete a profile loaded in the current process, so `deferred` results are finished at the next start.
+
+## Security model
+
+The page can talk to the host over a message channel. Native reports the sender's origin and whether it is the main frame, never the page. TypeScript checks every message before acting:
+
+- It must be valid JSON of a known shape on a known channel.
+- Page messages must carry the current document id, at most 40 items per batch, 2000 characters per item, 5000 items per document, and at most 100 messages a second per channel.
+- On Android one listener serves every frame, so page messages are accepted only from the main frame at the top document's origin.
+- Anything else is dropped. Every message gets one reply so native can free its slot.
+
+A page can read the consent channel (it runs in the page world) and, on Android, both. The worst a forged message can do is ask for text to be translated or report a fake consent result. No message reaches anything else. A page opening a new window without a gesture is blocked, and a non-web scheme is cancelled and given to you. Android `intent:` links are opened only from the top document.
+
+## Privacy
+
+The package sends nothing anywhere. Page text goes only to the `translate()` you supply. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
+
+## Example app
+
+`example/` is an Expo app that shows all three features with a fake translator. Run it with `cd example && npm install && npx expo run:ios` (or `run:android`).
+
+## FAQ
+
+**Google sign-in does not work.** Google blocks sign-in inside web views. Put `accounts.google.com` in `handoffHosts` and open the URL in the system browser from `onExternalUrl`.
+
+**Why not react-native-webview?** It has no per-site containers, no document-start scripts in every frame and no checked message channel. This package is smaller in scope: reading pages.
+
+**Does it work in Expo Go?** No. It is a native module.
+
+## Licence
+
+MPL-2.0. You can use it in an app under any licence. If you change a file from this package, share your changes to that file under MPL-2.0. Your own code stays yours. It bundles `@duckduckgo/autoconsent` (MPL-2.0) and `tldts` (MIT); see `NOTICE` and `THIRD_PARTY_LICENSES`.
