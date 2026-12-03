@@ -40,6 +40,12 @@ function register(node: Text): void {
   const i = data.indexOf(core);
   const entry: Entry = { node, orig: data, core, lead: data.slice(0, i), trail: data.slice(i + core.length) };
   let id = byNode.get(node);
+  const prev = id === undefined ? undefined : entries.get(id);
+  // A node still showing its original or our translation keeps its entry (re-collect, DOM move).
+  if (id !== undefined && prev && (data === prev.orig || data === prev.out)) {
+    if (prev.out === undefined) pending.add(id);
+    return;
+  }
   if (id === undefined) {
     if (nextId >= MAX_NODES) return;
     id = nextId++;
@@ -92,13 +98,15 @@ async function pump(): Promise<void> {
     // keep the originals
   }
   inflight = false;
-  if (sent !== docId) return;
-  for (const { id, text } of items) {
-    const e = entries.get(id);
-    if (!e || typeof text !== 'string' || !ids.includes(id)) continue;
-    e.out = e.lead + text + e.trail;
-    // Only write if the page has not changed the node meanwhile.
-    if (active() && e.node.data === e.orig) e.node.data = e.out;
+  // A reply for an older document is dropped, but the new document's queue must still run.
+  if (sent === docId) {
+    for (const { id, text } of items) {
+      const e = entries.get(id);
+      if (!e || typeof text !== 'string' || !ids.includes(id)) continue;
+      e.out = e.lead + text + e.trail;
+      // Only write if the page has not changed the node meanwhile.
+      if (active() && e.node.data === e.orig) e.node.data = e.out;
+    }
   }
   void pump();
 }
@@ -112,6 +120,10 @@ function flush(): void {
 }
 
 function onMutations(records: MutationRecord[]): void {
+  // Needed on iOS, where the patched pushState in this isolated world never sees the page's calls.
+  const was = url;
+  urlChanged();
+  if (url !== was || !active()) return;
   for (const r of records) {
     if (r.type === 'characterData') {
       const e = entries.get(byNode.get(r.target as Text) ?? -1);
@@ -119,15 +131,13 @@ function onMutations(records: MutationRecord[]): void {
       roots.add(r.target);
     } else r.addedNodes.forEach((n) => roots.add(n));
   }
-  if (roots.size && !timer && active()) timer = setTimeout(flush, DEBOUNCE_MS);
+  if (roots.size && !timer) timer = setTimeout(flush, DEBOUNCE_MS);
 }
 
 function start(): void {
   if (!active() || !document.body) return;
   collect(document.body);
   reapply();
-  mo ??= new MutationObserver(onMutations);
-  mo.observe(document.body, { childList: true, subtree: true, characterData: true });
   void pump();
 }
 
@@ -157,6 +167,10 @@ function newDoc(): void {
   url = location.href;
   const mine = docId;
   const body = document.body;
+  if (body) {
+    mo ??= new MutationObserver(onMutations);
+    mo.observe(body, { childList: true, subtree: true, characterData: true });
+  }
   const sample = ((body as HTMLElement).innerText ?? body?.textContent ?? '').slice(0, MAX_CHARS);
   const lang = document.documentElement.lang || document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || null;
   __meraPost('page', { type: 'page', docId: mine, url, lang, sample })
@@ -176,8 +190,9 @@ function urlChanged(): void {
 (window as any).__meraTranslate = {
   setEnabled(on: boolean) {
     enabled = on;
-    if (on) start();
-    else restore();
+    if (!on) restore();
+    else if (approved) start();
+    else newDoc(); // the host declined earlier: ask again
   },
 };
 

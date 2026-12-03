@@ -86,25 +86,65 @@ test('queues text added later after the debounce', async () => {
   expect(p.textContent).toBe('ZWEI');
 });
 
-test('ignores a reply for a stale docId', async () => {
-  await load('<p>hallo</p>');
-  history.pushState({}, '', '/other'); // new document, new page message
+test('a reply for an older document is dropped and the new document still translates', async () => {
+  let release!: (v: any) => void;
+  let hang = true;
+  await load('<p>hallo</p>', { reply: (m) => m.type === 'batch' ? (hang ? new Promise((r) => { release = r; }) : upper(m)) : { translate: true } });
+  const first = release;
+  history.pushState({}, '', '/other');
   document.body.innerHTML = '<p>hallo</p>';
   await flush();
-  const first = posts.filter((p) => p.type === 'page');
-  expect(first).toHaveLength(2);
-  expect(first[0].docId).not.toBe(first[1].docId);
+  jest.advanceTimersByTime(400);
+  await flush();
+  expect(posts.filter((p) => p.type === 'page')[0].docId).not.toBe(posts.filter((p) => p.type === 'page')[1].docId);
+  hang = false;
+  first({ items: [{ id: 0, text: 'LATE' }] });
+  await flush();
+  jest.advanceTimersByTime(400);
+  await flush();
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
 });
 
-test('a reply that arrives after the document changed is dropped', async () => {
-  let release!: (v: any) => void;
-  await load('<p>hallo</p>', { reply: (m) => m.type === 'batch' ? new Promise((r) => { release = r; }) : { translate: true } });
-  reply = () => ({ translate: false });
-  window.dispatchEvent(new Event('popstate'));
+test('the stale guard keeps a late reply out of the new document', async () => {
+  const resolvers: ((v: any) => void)[] = [];
+  await load('<p>hallo</p>', { reply: (m) => m.type === 'batch' ? new Promise((r) => { resolvers.push(r); }) : { translate: true } });
+  history.pushState({}, '', '/other2');
+  document.body.innerHTML = '<p>hallo</p>';
   await flush();
-  release({ items: [{ id: 0, text: 'LATE' }] });
+  jest.advanceTimersByTime(400);
+  await flush();
+  resolvers[0]({ items: [{ id: 0, text: 'LATE' }] });
   await flush();
   expect(document.querySelector('p')!.textContent).toBe('hallo');
+});
+
+test('translating twice then turning off restores the originals', async () => {
+  await load('<p>hallo</p>');
+  const w = (window as any).__meraTranslate;
+  w.setEnabled(true);
+  await flush();
+  w.setEnabled(true);
+  await flush();
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
+  w.setEnabled(false);
+  expect(document.querySelector('p')!.textContent).toBe('hallo');
+});
+
+test('turning translation on after the host declined asks the host again', async () => {
+  await load('<p>hallo</p>', { reply: () => ({ translate: false }) });
+  expect(batches()).toHaveLength(0);
+  reply = upper;
+  (window as any).__meraTranslate.setEnabled(true);
+  await flush();
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
+});
+
+test('notices a URL change from a mutation when pushState was not patched', async () => {
+  await load('<p>hallo</p>', { reply: () => ({ translate: false }) });
+  realPush.call(history, {}, '', '/spa'); // a page call this world cannot see
+  document.body.append(document.createElement('div'));
+  await flush();
+  expect(posts.filter((p) => p.type === 'page')).toHaveLength(2);
 });
 
 test('setEnabled(false) restores originals and setEnabled(true) re-applies', async () => {
