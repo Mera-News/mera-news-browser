@@ -38,7 +38,7 @@ export function createBridge(opts: { android: boolean; now?: () => number }) {
       let w: any;
       try { w = JSON.parse(msg.data); } catch { return null; }
       if (!w || typeof w !== 'object') return null;
-      const channel = opts.android ? w.channel : msg.channel;
+      const channel: unknown = opts.android ? w.channel : msg.channel;
       if (channel !== 'page' && channel !== 'consent') return null;
       const t = now();
       const c = win[channel];
