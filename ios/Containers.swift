@@ -36,9 +36,15 @@ enum Containers {
     if n <= 0, pending.contains(id) { Task { await retryPending() } }
   }
 
+  /// WebKit's static store calls (allDataStoreIdentifiers, remove(forIdentifier:)) assume WebKit is
+  /// initialised; before any WKWebView or store exists they crash on a null main RunLoop (iOS 26).
+  /// The default store's accessor runs WebKit's initialisation.
+  private static func initWebKit() { _ = WKWebsiteDataStore.default() }
+
   /// Removes one store unless a view uses it; failures stay in the pending list.
   private static func remove(_ id: String) async {
     guard #available(iOS 17.0, *) else { return }
+    initWebKit()
     guard live[id] == nil else { pending.insert(id); return }
     guard let uuid = UUID(uuidString: id) else { pending.remove(id); return }
     do {
@@ -56,6 +62,7 @@ enum Containers {
   /// Returns the number of deletions still waiting.
   static func sweep(_ keepSiteKeys: [String]) async -> Int {
     guard #available(iOS 17.0, *) else { return 0 }
+    initWebKit()
     let keep = Set(keepSiteKeys.map(containerId))
     pending.subtract(keep)
     for uuid in await WKWebsiteDataStore.allDataStoreIdentifiers {
@@ -88,6 +95,7 @@ enum Containers {
 
   static func wipeAll() async {
     if #available(iOS 17.0, *) {
+      initWebKit()
       for uuid in await WKWebsiteDataStore.allDataStoreIdentifiers where isOurs(uuid) { await remove(uuid.uuidString.lowercased()) }
       await retryPending()
     }
