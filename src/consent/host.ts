@@ -1,8 +1,79 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// Stub: replaced by the consent unit.
+import { filterCompactRules } from '@duckduckgo/autoconsent';
+import type { AutoConsentCMPRule, AutoConsentRuleStep, Config, IndexedCMPRuleset } from '@duckduckgo/autoconsent';
+import compactRules from '@duckduckgo/autoconsent/rules/compact-rules.json';
+import fullRules from '@duckduckgo/autoconsent/rules/rules.json';
 import type { ConsentEvent } from '../types';
 
-export function createConsentHost(_opts: { mode: 'reject' | 'accept'; onConsent?: (e: ConsentEvent) => void }):
-  { handle(msg: unknown, frame: { url: string; isMainFrame: boolean }): Promise<unknown | null> } {
-  return { handle: async () => null };
+type Mode = 'reject' | 'accept';
+type Frame = { url: string; isMainFrame: boolean };
+
+const CONFIG: Omit<Config, 'autoAction'> = {
+  enabled: true,
+  disabledCmps: [],
+  enablePrehide: false,
+  enableCosmeticRules: false,
+  enableGeneratedRules: true,
+  enableHeuristicDetection: false,
+  enablePopupMutationObserver: false,
+  detectRetries: 20,
+  isMainWorld: true,
+  prehideTimeout: 2000,
+  visualTest: false,
+  logs: { lifecycle: false, rulesteps: false, detectionsteps: false, evals: false, errors: false, messages: false, waits: false },
+  performanceLoggingEnabled: false,
+  heuristicPopupSearchTimeout: 0,
+  enableHeuristicHitTest: false,
+  heuristicMode: 'off' as Config['heuristicMode'],
+};
+
+// The compact rules carry no optIn steps, so accepting needs the full list.
+const clicks = (steps: AutoConsentRuleStep[] = []): boolean =>
+  steps.some((s) => s.click || s.waitForThenClick || clicks(s.then) || clicks(s.else) || clicks(s.any));
+
+function fullRulesFor({ url, isMainFrame }: Frame): AutoConsentCMPRule[] {
+  return (fullRules as { autoconsent: AutoConsentCMPRule[] }).autoconsent.filter((r) => {
+    if (r.cosmetic || !clicks(r.optIn)) return false;
+    if (isMainFrame ? r.runContext?.main === false : r.runContext?.frame !== true) return false;
+    return !r.runContext?.urlPattern || url.match(r.runContext.urlPattern) !== null;
+  });
+}
+
+function rulesFor(mode: Mode, frame: Frame) {
+  if (mode === 'accept') return { autoconsent: fullRulesFor(frame) };
+  const compact = filterCompactRules(compactRules as unknown as IndexedCMPRuleset, { url: frame.url, mainFrame: frame.isMainFrame });
+  return { autoconsent: [], compact: { ...compact, r: compact.r.filter((r) => r[2] !== 1) } }; // r[2] === 1: cosmetic
+}
+
+export function createConsentHost(opts: { mode: Mode; onConsent?: (e: ConsentEvent) => void }):
+  { handle(msg: unknown, frame: Frame): Promise<unknown | null> } {
+  const action = opts.mode === 'reject' ? 'optOut' : 'optIn';
+  const seen = new Set<string>();
+  const emit = (cmp: unknown, url: unknown, act: ConsentEvent['action'], result: ConsentEvent['result']) => {
+    if (typeof cmp !== 'string') return;
+    const key = `${act}|${cmp}|${url}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    opts.onConsent?.({ action: act, cmp, result });
+  };
+
+  return {
+    async handle(msg, frame) {
+      if (!msg || typeof msg !== 'object') return null;
+      const m = msg as Record<string, unknown>;
+      switch (m.type) {
+        case 'init':
+          return { type: 'initResp', config: { ...CONFIG, autoAction: action }, rules: rulesFor(opts.mode, frame) };
+        case 'optOutResult':
+        case 'optInResult':
+          emit(m.cmp, m.url, m.type === 'optOutResult' ? 'optOut' : 'optIn', m.result === true ? 'done' : 'failed');
+          return null;
+        case 'autoconsentDone':
+          emit(m.cmp, m.url, action, 'done');
+          return null;
+        default: // includes 'eval': isMainWorld means it is never needed
+          return null;
+      }
+    },
+  };
 }
