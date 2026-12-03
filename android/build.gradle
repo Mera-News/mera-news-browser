@@ -1,0 +1,21 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'news.mera.browser'
+version = '1.0.0'
+
+android {
+  namespace "news.mera.browser"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Profiles, document-start scripts and web message listeners live in androidx.webkit, not the framework.
+  implementation 'androidx.webkit:webkit:1.16.0'
+}
