@@ -31,9 +31,12 @@ const CONFIG: Omit<Config, 'autoAction'> = {
 const clicks = (steps: AutoConsentRuleStep[] = []): boolean =>
   steps.some((s) => s.click || s.waitForThenClick || clicks(s.then) || clicks(s.else) || clicks(s.any));
 
+const hides = (steps: AutoConsentRuleStep[] = []): boolean =>
+  steps.some((s) => s.hide || hides(s.then) || hides(s.else) || hides(s.any));
+
 function fullRulesFor({ url, isMainFrame }: Frame): AutoConsentCMPRule[] {
   return (fullRules as { autoconsent: AutoConsentCMPRule[] }).autoconsent.filter((r) => {
-    if (r.cosmetic || !clicks(r.optIn)) return false;
+    if (r.cosmetic || hides(r.optIn) || !clicks(r.optIn)) return false;
     if (isMainFrame ? r.runContext?.main === false : r.runContext?.frame !== true) return false;
     return !r.runContext?.urlPattern || url.match(r.runContext.urlPattern) !== null;
   });
@@ -63,7 +66,11 @@ export function createConsentHost(opts: { mode: Mode; onConsent?: (e: ConsentEve
       const m = msg as Record<string, unknown>;
       switch (m.type) {
         case 'init':
-          return { type: 'initResp', config: { ...CONFIG, autoAction: action }, rules: rulesFor(opts.mode, frame) };
+        {
+          // Native reports an origin for iframes (no trailing slash), which most urlPatterns miss; the page's own href refines it.
+          const url = typeof m.url === 'string' && (m.url === frame.url || m.url.startsWith(frame.url.replace(/\/$/, '') + '/')) ? m.url : frame.url;
+          return { type: 'initResp', config: { ...CONFIG, autoAction: action }, rules: rulesFor(opts.mode, { ...frame, url }) };
+        }
         case 'optOutResult':
         case 'optInResult':
           emit(m.cmp, m.url, m.type === 'optOutResult' ? 'optOut' : 'optIn', m.result === true ? 'done' : 'failed');

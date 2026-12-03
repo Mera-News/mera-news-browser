@@ -32,6 +32,8 @@ test('accept mode sends only rules that click, for this frame', async () => {
   // rules that only hide or never click on opt-in are gone
   expect(top.map((r) => r.name)).not.toContain('bing.com-notice-cosmetic');
   expect(top.map((r) => r.name)).not.toContain('Tealium');
+  expect(top.map((r) => r.name)).not.toContain('samsung.com');
+  expect(top.map((r) => r.name)).not.toContain('dfactory-cookie-notice');
 });
 
 test('cosmetic rules are never sent', async () => {
@@ -69,4 +71,12 @@ test('eval, unknown and garbage messages get no reply', async () => {
     expect(await host.handle(m, main)).toBeNull();
   }
   expect(onConsent).not.toHaveBeenCalled();
+});
+
+test('an iframe known only by its origin still gets url-pattern rules', async () => {
+  const origin = { url: 'https://www.dropbox.com', isMainFrame: false };
+  const r = (await createConsentHost({ mode: 'reject' }).handle({ type: 'init', url: 'https://www.dropbox.com/x' }, origin)) as Resp;
+  const names = r.rules.compact!.s; // compact rules index names in s
+  expect(JSON.stringify(r.rules.compact)).toContain('dropbox');
+  expect(names.length).toBeGreaterThan(0);
 });
