@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 package news.mera.browser
 
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebStorage
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewFeature
@@ -26,8 +28,9 @@ class MeraBrowserModule : Module() {
     Name("MeraBrowser")
 
     // Runs before any view can be created, so profiles left from the last run are free to delete.
+    // ProfileStore is main-thread only; the post is queued before the JS bundle can render a view.
     OnCreate {
-      appContext.reactContext?.let { Containers.retryPending(it) }
+      appContext.reactContext?.let { c -> Handler(Looper.getMainLooper()).post { Containers.retryPending(c) } }
     }
 
     Function("capabilities") {

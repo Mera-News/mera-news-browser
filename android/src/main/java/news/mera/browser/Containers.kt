@@ -31,8 +31,14 @@ internal object Containers {
 
   fun profileName(id: String) = PREFIX + id
 
+  // A wipe deferred for this profile already emptied it; reopening the site must not get the new data deleted at next start.
   @Synchronized
-  fun markLoaded(id: String) { loaded.add(id) }
+  fun markLoaded(ctx: Context, id: String) {
+    loaded.add(id)
+    if (id == TMP) return
+    val pending = prefs(ctx).getStringSet(PENDING, emptySet()) ?: return
+    if (id in pending) prefs(ctx).edit().putStringSet(PENDING, HashSet(pending).also { it.remove(id) }).apply()
+  }
 
   private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

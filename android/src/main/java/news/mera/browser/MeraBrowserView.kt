@@ -91,7 +91,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     profileId?.let {
       if (Containers.supportsProfiles) {
         WebViewCompat.setProfile(w, Containers.profileName(it))
-        Containers.markLoaded(it)
+        Containers.markLoaded(context, it)
       }
     }
     w.settings.apply {
@@ -100,6 +100,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       allowFileAccess = false
       allowContentAccess = false
       setSupportMultipleWindows(true)
+      javaScriptCanOpenWindowsAutomatically = true // onCreateWindow blocks and reports the ones without a gesture
       mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     }
     w.webViewClient = Client(main)
@@ -163,6 +164,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       context.startActivity(intent)
       return true
     } catch (_: ActivityNotFoundException) {
+    } catch (_: SecurityException) {
     }
     val fallback = intent.getStringExtra("browser_fallback_url")
     if (fallback != null && (fallback.startsWith("https:") || fallback.startsWith("http:"))) {
@@ -186,7 +188,13 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       if (scheme == "about" || scheme == "blob" || scheme == "data") return false
       // A frame that is not the top document never gets to launch another app.
       if (!request.isForMainFrame) return true
-      if (scheme == "intent" && openIntent(view, uri.toString())) return true
+      if (scheme == "intent") {
+        if (request.hasGesture()) { if (openIntent(view, uri.toString())) return true }
+        else {
+          val fb = try { Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") } catch (_: Exception) { null }
+          if (fb != null && (fb.startsWith("https:") || fb.startsWith("http:"))) { view.loadUrl(fb); return true }
+        }
+      }
       onExternalUrl(mapOf("url" to uri.toString(), "reason" to "scheme"))
       return true
     }
@@ -216,8 +224,16 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-      // Returning true keeps the app alive; the page is gone, so tell the host to offer a reload.
-      if (main) onLoadError(mapOf("url" to (view.url ?: ""), "code" to -1, "description" to "The page stopped working"))
+      // The dead WebView must be removed and destroyed; the main one is rebuilt on the same profile.
+      popups.firstOrNull { it.second === view }?.let { closePopup(it.first, it.second); return true }
+      if (view !== web) return true
+      val u = view.url ?: ""
+      removeView(view)
+      view.destroy()
+      web = null
+      loadedUrl = null
+      onLoadError(mapOf("url" to u, "code" to -1, "description" to "The page stopped working"))
+      propsDidUpdate()
       return true
     }
   }
