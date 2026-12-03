@@ -2,6 +2,11 @@
 export type CookieMode = 'off' | 'reject' | 'accept';
 export type Container = { kind: 'site'; key: string } | { kind: 'ephemeral' };
 export type TranslationState = 'off' | 'detecting' | 'skipped' | 'translating' | 'done' | 'error';
+export interface TranslationStateEvent {
+  state: TranslationState;
+  source?: string; // the page's resolved language, set once known (also when state is 'skipped')
+  target: string;  // the target the state applies to
+}
 export interface PageInfo { url: string; declaredLanguage: string | null; sample: string; sourceHint?: string }
 export interface TranslationOptions {
   target: string; enabled: boolean; sourceHint?: string;

@@ -6,7 +6,7 @@ import { CONSENT_SCRIPT, TRANSLATE_SCRIPT } from './injected/generated';
 import { createConsentHost } from './consent/host';
 import { getNativeView, isBrowserAvailable } from './native';
 import { createPageTranslator } from './translate/page-translator';
-import type { ConsentEvent, Container, CookieMode, NativeMessage, TranslationOptions, TranslationState } from './types';
+import type { ConsentEvent, Container, CookieMode, NativeMessage, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
 
 export interface BrowserViewProps {
   initialUrl: string;
@@ -19,7 +19,7 @@ export interface BrowserViewProps {
   onPopupBlocked?(e: { url: string }): void;
   onLoadError?(e: { url: string; code: number; description: string }): void;
   onConsent?(e: ConsentEvent): void;
-  onTranslationState?(e: { state: TranslationState; source?: string }): void;
+  onTranslationState?(e: TranslationStateEvent): void;
 }
 
 export interface BrowserViewHandle {
@@ -51,6 +51,16 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     if (firstRun.current) { firstRun.current = false; return; }
     if (props.translation) setTranslationEnabled(props.translation.enabled);
   }, [props.translation?.enabled]);
+
+  const prevTarget = useRef(props.translation?.target);
+  useEffect(() => {
+    const t = props.translation?.target;
+    if (!translator || t === prevTarget.current) return;
+    prevTarget.current = t;
+    translator.retarget();
+    // Restores the originals and asks again, so the new target gets a new document.
+    native.current?.evaluateInPage('window.__meraTranslate && window.__meraTranslate.reload()');
+  }, [props.translation?.target]);
 
   useImperativeHandle(handle, () => ({
     goBack: () => native.current?.goBack(),

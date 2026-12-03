@@ -210,3 +210,17 @@ test('sends the page message when the document has no body', async () => {
   expect(posts.filter((p) => p.type === 'page')).toHaveLength(2);
   expect(posts[posts.length - 1].sample).toBe('');
 });
+
+test('reload restores the originals and asks the host again with a new document', async () => {
+  await load('<p>hallo</p>');
+  expect(document.querySelector('p')!.textContent).toBe('HALLO');
+  const first = posts[0].docId;
+  reply = (m) => m.type === 'page' ? { translate: true } : { items: m.items.map((i: Msg) => ({ id: i.id, text: [...i.text].reverse().join('') })) };
+  (window as any).__meraTranslate.reload();
+  expect(document.querySelector('p')!.textContent).toBe('hallo');
+  await flush();
+  const pages = posts.filter((p) => p.type === 'page');
+  expect(pages).toHaveLength(2);
+  expect(pages[1].docId).not.toBe(first);
+  expect(document.querySelector('p')!.textContent).toBe('ollah');
+});

@@ -188,6 +188,7 @@ function urlChanged(): void {
 }
 
 (window as any).__meraTranslate = {
+  reload() { newDoc(); }, // restore the originals and ask the host again (target changed)
   setEnabled(on: boolean) {
     enabled = on;
     if (!on) restore();

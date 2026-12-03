@@ -67,7 +67,7 @@ export function Reader({ url }: { url: string }) {
 
 ### `<BrowserView />`
 
-Props are read when the view mounts. Changing `container`, `consent`, or whether `translation` is set remounts the view. Other callbacks and `translation` fields are read live.
+Props are read when the view mounts. Changing `container`, `consent`, or whether `translation` is set remounts the view. Other callbacks and `translation` fields are read live. Changing `translation.target` or `translation.enabled` while mounted does not reload the page or remount the view (see Switching language).
 
 | Prop | Type | |
 |---|---|---|
@@ -81,7 +81,7 @@ Props are read when the view mounts. Changing `container`, `consent`, or whether
 | `onPopupBlocked` | `(e: { url }) => void` | A new window with no user gesture. |
 | `onLoadError` | `(e: { url, code, description }) => void` | |
 | `onConsent` | `(e: ConsentEvent) => void` | |
-| `onTranslationState` | `(e: { state: TranslationState, source?: string }) => void` | |
+| `onTranslationState` | `(e: TranslationStateEvent) => void` | `{ state, source?, target }`: `source` is the page's resolved language once known (also when `state` is `skipped`, for a page already in the target), `target` is the language the state applies to. |
 
 A new window opened by a tap opens in a sheet with the same configuration, so sign-in and payment popups work.
 
@@ -104,6 +104,7 @@ The view renders nothing when the native module is missing.
 type CookieMode = 'off' | 'reject' | 'accept';
 type Container = { kind: 'site'; key: string } | { kind: 'ephemeral' };
 type TranslationState = 'off' | 'detecting' | 'skipped' | 'translating' | 'done' | 'error';
+interface TranslationStateEvent { state: TranslationState; source?: string; target: string }
 interface PageInfo { url: string; declaredLanguage: string | null; sample: string; sourceHint?: string }
 interface TranslationOptions {
   target: string; enabled: boolean; sourceHint?: string;
@@ -112,6 +113,16 @@ interface TranslationOptions {
 }
 interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' }
 ```
+
+## Switching language
+
+A toolbar chip can switch the page between its original and any target, as often as the reader likes, with no reload and no remount:
+
+- Original: set `translation.enabled` to `false` (or call `setTranslationEnabled(false)`). The page text goes back and the state is `off`.
+- A language: set `translation.target` to it (and `enabled` to `true`). The package restores the original text, asks `resolveSource` again and translates the current document into the new target. Anything still in flight for the old target is dropped. Switching back to an earlier target is served from the in-memory cache (keyed by source, target and text), so `translate()` is not called again for texts it already did.
+- Show state from `onTranslationState`: `source` is what the page is in ("page is Nederlands"), `target` is what the state applies to ("shown in हिन्दी" when `state` is `done` and `target` is `hi`).
+
+If the target needs a download first, wait: pass the new `target` only once your `translate()` can serve it. If `translate()` throws, the page stays original and the state is `error`; if `resolveSource` returns `null` or the page is already in the target, the state is `skipped`. If `translate()` returns `null` for every text, the page stays original and the state is `done`.
 
 ## Writing a translator
 

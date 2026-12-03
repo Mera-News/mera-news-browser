@@ -109,7 +109,8 @@ replies older than 60 seconds are dropped by native.
 - `src/translate/page-translator.ts` runs one document at a time (`docId`). The walker's first
   message describes the page (declared language, a text sample). The host's `resolveSource`
   decides the source language; then batches go to the host's `translate()` and the results back to
-  the walker. Results for an old `docId` are ignored.
+  the walker. Results for an old `docId` are ignored. A target change drops the document and the host calls
+  `window.__meraTranslate.reload()`, which restores the originals and sends a new `page` message.
 - `src/consent/host.ts` answers autoconsent's `init` with its config and the rules that match the
   frame's URL. Autoconsent runs with `isMainWorld: true` on both platforms, so it never asks the
   host to evaluate code. In accept mode, rules that hide a banner are dropped, so acceptance always
