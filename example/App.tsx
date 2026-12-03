@@ -54,7 +54,7 @@ export default function App() {
         <Picker value={consent} options={['off', 'reject', 'accept']} onPick={setConsent} />
         <Button
           title={`Translation: ${translate ? 'on' : 'off'} (${state})`}
-          onPress={() => { setTranslate(!translate); ref.current?.setTranslationEnabled(!translate); }}
+          onPress={() => { setTranslate(!translate); }}
         />
         <Text>{JSON.stringify(capabilities())}</Text>
         <View style={{ flexDirection: 'row' }}>
