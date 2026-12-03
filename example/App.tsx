@@ -9,10 +9,13 @@ import {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // A fake translator: it only shows the wiring, the text just turns upper case.
-const fakeTranslation: Omit<TranslationOptions, 'enabled'> = {
-  target: 'en',
+// Two fake targets show the switch: 'up' turns text upper case, 'rev' reverses the words.
+const fakeTranslation: Omit<TranslationOptions, 'enabled' | 'target'> = {
   resolveSource: async (page) => page.declaredLanguage ?? 'de',
-  translate: async (texts) => { await wait(300); return texts.map((t) => t.toUpperCase()); },
+  translate: async (texts, _source, target) => {
+    await wait(300);
+    return texts.map((t) => (target === 'up' ? t.toUpperCase() : t.split(' ').reverse().join(' ')));
+  },
 };
 
 function Picker<T extends string>({ value, options, onPick }: { value: T; options: T[]; onPick: (v: T) => void }) {
@@ -30,13 +33,15 @@ export default function App() {
   const [ephemeral, setEphemeral] = useState(false);
   const [consent, setConsent] = useState<CookieMode>('off');
   const [translate, setTranslate] = useState(false);
+  const [target, setTarget] = useState<'up' | 'rev'>('up');
   const [state, setState] = useState<TranslationState>('off');
+  const [info, setInfo] = useState('');
   const [log, setLog] = useState('');
 
   const site = siteKeyOf(url);
   // The view reads these once at mount, so a new key remounts it.
   const key = `${url}|${ephemeral}|${consent}`;
-  const translation = useMemo(() => ({ ...fakeTranslation, enabled: translate }), [translate]);
+  const translation = useMemo(() => ({ ...fakeTranslation, target, enabled: translate }), [translate, target]);
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
@@ -53,9 +58,10 @@ export default function App() {
         <Picker value={ephemeral ? 'ephemeral' : 'site'} options={['site', 'ephemeral']} onPick={(v) => setEphemeral(v === 'ephemeral')} />
         <Picker value={consent} options={['off', 'reject', 'accept']} onPick={setConsent} />
         <Button
-          title={`Translation: ${translate ? 'on' : 'off'} (${state})`}
+          title={`Translation: ${translate ? 'on' : 'off'} (${state}) ${info}`}
           onPress={() => { setTranslate(!translate); }}
         />
+        <Picker value={target} options={['up', 'rev']} onPick={setTarget} />
         <Text>{JSON.stringify(capabilities())}</Text>
         <View style={{ flexDirection: 'row' }}>
           <Button title="Sweep" onPress={async () => setLog(`sweep ${JSON.stringify(await sweep([]))}`)} />
@@ -73,7 +79,7 @@ export default function App() {
         consent={consent}
         translation={translation}
         onConsent={(e) => setLog(`consent ${e.action} ${e.cmp} ${e.result}`)}
-        onTranslationState={(s) => setState(s.state)}
+        onTranslationState={(s) => { setState(s.state); setInfo(`${s.source ?? '?'} -> ${s.target}`); }}
         onExternalUrl={(e) => setLog(`external ${e.url}`)}
         onPopupBlocked={(e) => setLog(`popup blocked ${e.url}`)}
         onLoadError={(e) => setLog(`load error ${e.code} ${e.description}`)}
