@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Browser Example",
+    "slug": "mera-news-browser-example",
+    "version": "0.1.0",
+    "ios": { "bundleIdentifier": "news.mera.browserexample" },
+    "android": { "package": "news.mera.browserexample" }
+  }
+}
