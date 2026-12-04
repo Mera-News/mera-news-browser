@@ -19,28 +19,44 @@ private final class Relay: NSObject, WKScriptMessageHandlerWithReply {
   }
 }
 
-/// Records when a touch last began; a window.open soon after counts as user-initiated.
+/// Records when a tap last ended without moving; WebKit gives no gesture flag for window.open or downloads.
+/// A scroll or drag never counts, and a stamp is used once.
 private final class TouchStamp: UIGestureRecognizer, UIGestureRecognizerDelegate {
-  var last = Date.distantPast
+  private var last = Date.distantPast
+  private var start = CGPoint.zero
   override init(target: Any?, action: Selector?) {
     super.init(target: target, action: action)
     delegate = self
     cancelsTouchesInView = false
   }
+  /// True once for a tap that ended in the last 3 s.
+  func consume() -> Bool {
+    defer { last = .distantPast }
+    return Date().timeIntervalSince(last) < 3
+  }
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    start = touches.first?.location(in: view) ?? .zero
+  }
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let p = touches.first?.location(in: view) else { return }
+    if hypot(p.x - start.x, p.y - start.y) > 10 { state = .failed }
+  }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
     last = Date()
     state = .failed
   }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
 }
 
 private final class PopupController: UIViewController {
   let web: WKWebView
-  private var titleObserver: NSKeyValueObservation?
+  private var urlObserver: NSKeyValueObservation?
   init(web: WKWebView) {
     self.web = web
     super.init(nibName: nil, bundle: nil)
-    titleObserver = web.observe(\.title) { [weak self] w, _ in self?.title = w.title }
+    // The address is the real host of the current URL, never a title the page chose.
+    urlObserver = web.observe(\.url, options: [.initial, .new]) { [weak self] w, _ in self?.title = w.url?.host ?? "" }
   }
   required init?(coder: NSCoder) { fatalError() }
   override func loadView() { view = web }
@@ -57,6 +73,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   var container: [String: Any]?
   var translateScript: String?
   var consentScript: String?
+  var denyScript: String?
   var handoffHosts: [String] = []
   private(set) var webView: WKWebView?
 
@@ -67,6 +84,17 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   private var observers: [NSKeyValueObservation] = []
   private var pending: [String: (Any?, String?) -> Void] = [:]
   private let touch = TouchStamp(target: nil, action: nil)
+  private var dialogTimes: [Date] = []
+  private var crashes: [String: [Date]] = [:]
+  /// Main-frame http URLs we are retrying as https, by host, until that load ends.
+  private var upgrading: [String: URL] = [:]
+  /// Hosts that failed over https this session and stay on http.
+  private static var httpHosts: Set<String> = []
+  private static let tlsFailures: Set<Int> = [
+    NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+    NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
+    NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost,
+  ]
 
   deinit {
     pending.values.forEach { $0(nil, nil) }
@@ -112,6 +140,11 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     if let s = consentScript {
       ucc.addUserScript(WKUserScript(source: shim("meraConsent", s), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
       ucc.addScriptMessageHandler(Relay(owner: self, channel: "consent"), contentWorld: .page, name: "meraConsent")
+    }
+
+    // Location, camera and microphone stay off whatever the other scripts are doing.
+    if let s = denyScript {
+      ucc.addUserScript(WKUserScript(source: s, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
     }
 
     let web = WKWebView(frame: bounds, configuration: config)
@@ -187,15 +220,45 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
                       decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let mainFrame = action.targetFrame?.isMainFrame ?? true
-    if !Self.schemes.contains(url.scheme?.lowercased() ?? "") {
-      if mainFrame { onExternalUrl(["url": url.absoluteString, "reason": "scheme"]) }
+    let scheme = url.scheme?.lowercased() ?? ""
+    if !Self.schemes.contains(scheme) {
+      if mainFrame { external(url, "scheme", action.navigationType == .linkActivated) }
       return decisionHandler(.cancel)
     }
     if mainFrame, let host = url.host, isHandoff(host) {
-      onExternalUrl(["url": url.absoluteString, "reason": "handoff"])
+      external(url, "handoff", action.navigationType == .linkActivated)
       return decisionHandler(.cancel)
     }
+    // WebKit may already refuse a page-made top-level data: load; this makes it certain. Our own load, reload and history stay.
+    if mainFrame, scheme == "data", url != loadedURL,
+       [.linkActivated, .formSubmitted, .other].contains(action.navigationType) {
+      return decisionHandler(.cancel)
+    }
+    // Only a top-level GET to a host that has not failed over https; frames and subresources are WebKit's business.
+    if mainFrame, scheme == "http", action.request.httpMethod == "GET", webView === self.webView,
+       let host = url.host?.lowercased(), !Self.httpHosts.contains(host), upgrading[host] == nil,
+       var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+      c.scheme = "https"
+      if let https = c.url {
+        upgrading[host] = url
+        DispatchQueue.main.async { webView.load(URLRequest(url: https)) }
+        return decisionHandler(.cancel)
+      }
+    }
     decisionHandler(.allow)
+  }
+
+  private func external(_ url: URL, _ reason: String, _ linkTap: Bool) {
+    let tap = touch.consume()
+    onExternalUrl(["url": url.absoluteString, "reason": reason, "userGesture": linkTap || tap])
+  }
+
+  public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    if webView === self.webView { dialogTimes.removeAll() }
+  }
+
+  public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    upgrading.removeAll()
   }
 
   public func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -203,7 +266,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
     if !response.canShowMIMEType || disposition?.lowercased().hasPrefix("attachment") == true {
       if response.isForMainFrame, let url = response.response.url {
-        onExternalUrl(["url": url.absoluteString, "reason": "download"])
+        external(url, "download", false)
       }
       return decisionHandler(.cancel)
     }
@@ -221,6 +284,15 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   private func fail(_ webView: WKWebView, _ error: Error) {
     guard webView === self.webView else { return }
     let e = error as NSError
+    let failed = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
+    if failed?.scheme == "https", let host = failed?.host?.lowercased(), let http = upgrading[host],
+       e.domain == NSURLErrorDomain, Self.tlsFailures.contains(e.code) {
+      Self.httpHosts.insert(host)
+      upgrading.removeAll()
+      webView.load(URLRequest(url: http))
+      return
+    }
+    upgrading.removeAll()
     // -999 is a cancelled load; WebKit 102 is the load we cancelled for a download or handoff.
     if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
     let url = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
@@ -228,7 +300,14 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   }
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    webView.reload()
+    // At most two reloads per URL per minute, then the host gets a load error instead of a crash loop.
+    let key = (webView.url ?? loadedURL)?.absoluteString ?? ""
+    let recent = (crashes[key] ?? []).filter { Date().timeIntervalSince($0) < 60 }
+    crashes[key] = recent + [Date()]
+    if recent.count < 2 { webView.reload(); return }
+    if webView === self.webView {
+      onLoadError(["url": key, "code": 0, "description": "The page stopped responding."])
+    }
   }
 
   // MARK: Popups and panels
@@ -241,8 +320,8 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
 
   public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                       for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    // shortcut: WebKit exposes no user-gesture flag, so a touch in the last 3 s stands in for one.
-    let gesture = action.navigationType == .linkActivated || Date().timeIntervalSince(touch.last) < 3
+    // shortcut: WebKit exposes no user-gesture flag, so a tap that ended in the last 3 s stands in for one.
+    let gesture = action.navigationType == .linkActivated || touch.consume()
     guard gesture, let top = topController() else {
       onPopupBlocked(["url": action.request.url?.absoluteString ?? ""])
       return nil
@@ -258,6 +337,20 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     return child
   }
 
+  // Without these a site would raise a system prompt naming the host app. iOS only: motion sensors are denied too.
+  @available(iOS 15.0, *)
+  public func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                      initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    decisionHandler(.deny)
+  }
+
+  @available(iOS 15.0, *)
+  public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                      initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                      decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    decisionHandler(.deny)
+  }
+
   public func webViewDidClose(_ webView: WKWebView) {
     var r: UIResponder? = webView
     while let cur = r {
@@ -268,7 +361,11 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
 
   private func panel(_ webView: WKWebView, frame: WKFrameInfo, message: String, field: String? = nil,
                      actions: [(String, UIAlertAction.Style, (String?) -> Void)], cancelled: @escaping () -> Void) {
+    // After 3 dialogs in 10 s the rest finish as cancel unseen, whoever asks; didCommit starts the count over.
+    dialogTimes = dialogTimes.filter { Date().timeIntervalSince($0) < 10 }
+    if dialogTimes.count >= 3 { return cancelled() }
     guard let top = topController(), !top.isBeingDismissed, !top.isBeingPresented else { return cancelled() }
+    dialogTimes.append(Date())
     let alert = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
     if let field { alert.addTextField { $0.text = field } }
     for (title, style, done) in actions {
