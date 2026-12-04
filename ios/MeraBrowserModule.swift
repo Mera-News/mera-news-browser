@@ -43,9 +43,9 @@ public class MeraBrowserModule: Module {
 
       OnViewDidUpdateProps { view in view.propsUpdated() }
 
-      AsyncFunction("goBack") { (view: MeraBrowserView) in view.webView?.goBack() }.runOnQueue(.main)
-      AsyncFunction("goForward") { (view: MeraBrowserView) in view.webView?.goForward() }.runOnQueue(.main)
-      AsyncFunction("reload") { (view: MeraBrowserView) in view.webView?.reload() }.runOnQueue(.main)
+      AsyncFunction("goBack") { (view: MeraBrowserView) in view.navigate { $0.goBack() } }.runOnQueue(.main)
+      AsyncFunction("goForward") { (view: MeraBrowserView) in view.navigate { $0.goForward() } }.runOnQueue(.main)
+      AsyncFunction("reload") { (view: MeraBrowserView) in view.navigate { $0.reload() } }.runOnQueue(.main)
       AsyncFunction("stopLoading") { (view: MeraBrowserView) in view.webView?.stopLoading() }.runOnQueue(.main)
       AsyncFunction("reply") { (view: MeraBrowserView, replyId: String, data: String) in
         view.reply(replyId, data)
