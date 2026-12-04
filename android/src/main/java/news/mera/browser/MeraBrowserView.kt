@@ -8,7 +8,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -21,6 +24,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebStorageCompat
@@ -42,6 +46,24 @@ private const val SHIM = "(function(){if(window.__meraPost||!window.meraBridge)r
   "meraBridge.postMessage(JSON.stringify({seq:s,channel:c,data:d}))})}})();\n"
 
 private const val REPLY_TTL_MS = 60_000L
+private const val TAP_WINDOW_MS = 3_000L
+private const val DIALOG_CAP = 3
+private const val DIALOG_WINDOW_MS = 10_000L
+private const val CRASH_CAP = 2
+private const val CRASH_WINDOW_MS = 60_000L
+
+// Allows the first DIALOG_CAP dialogs in any DIALOG_WINDOW_MS; reset on every main-frame navigation.
+private class DialogCap {
+  private val times = ArrayDeque<Long>()
+  fun reset() = times.clear()
+  fun allow(): Boolean {
+    val now = SystemClock.uptimeMillis()
+    while (times.isNotEmpty() && now - times.first() > DIALOG_WINDOW_MS) times.removeFirst()
+    if (times.size >= DIALOG_CAP) return false
+    times.addLast(now)
+    return true
+  }
+}
 
 class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onNavigation by EventDispatcher<Map<String, Any>>()
@@ -56,6 +78,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var container: ContainerProp? = null
   internal var translateScript: String? = null
   internal var consentScript: String? = null
+  internal var denyScript: String? = null
   internal var handoffHosts: List<String> = emptyList()
 
   internal var web: WebView? = null
@@ -65,6 +88,14 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   private var ephemeralHost: String? = null
   private var ephemeralCounted = false
   private val popups = ArrayList<Pair<Dialog, WebView>>()
+  private val popupLabels = HashMap<WebView, TextView>()
+  private val dialogCaps = HashMap<WebView, DialogCap>()
+  private val crashes = HashMap<String, ArrayDeque<Long>>()
+  private var resumeUrl: String? = null
+  private var tapAt = 0L
+  private var downX = 0f
+  private var downY = 0f
+  private var moved = false
   private val replies = ConcurrentHashMap<String, Pair<androidx.webkit.JavaScriptReplyProxy, Long>>()
 
   private val profileId: String?
@@ -83,13 +114,19 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
         if (!ephemeralCounted) { ephemeralCounted = true; Containers.ephemeralOpened() }
       }
     }
-    if (target != loadedUrl) {
+    val resume = resumeUrl
+    resumeUrl = null
+    if (resume != null) {
+      // Back from a renderer crash: reopen the page that died, not the entry url.
+      loadedUrl = target
+      web?.loadUrl(resume)
+    } else if (target != loadedUrl) {
       loadedUrl = target
       // loadUrl skips shouldOverrideUrlLoading, so the same rules apply here.
       val uri = Uri.parse(target)
       val scheme = uri.scheme?.lowercase()
-      if (scheme != "http" && scheme != "https") { onExternalUrl(mapOf("url" to target, "reason" to "scheme")); return }
-      if (isHandedOff(uri.host)) { onExternalUrl(mapOf("url" to target, "reason" to "handoff")); return }
+      if (scheme != "http" && scheme != "https") { onExternalUrl(mapOf("url" to target, "reason" to "scheme", "userGesture" to false)); return }
+      if (isHandedOff(uri.host)) { onExternalUrl(mapOf("url" to target, "reason" to "handoff", "userGesture" to false)); return }
       web?.loadUrl(target)
     }
   }
@@ -105,6 +142,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     w.settings.apply {
       javaScriptEnabled = true
+      setGeolocationEnabled(false)
       domStorageEnabled = true
       allowFileAccess = false
       allowContentAccess = false
@@ -112,14 +150,32 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       javaScriptCanOpenWindowsAutomatically = true // onCreateWindow blocks and reports the ones without a gesture
       mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     }
-    w.webViewClient = Client(main)
-    w.webChromeClient = Chrome(main)
-    w.setDownloadListener { u, _, _, _, _ -> onExternalUrl(mapOf("url" to u, "reason" to "download")) }
+    val cap = DialogCap()
+    dialogCaps[w] = cap
+    w.webViewClient = Client(main, cap)
+    w.webChromeClient = Chrome(main, cap)
+    w.setDownloadListener { u, _, _, _, _ -> onExternalUrl(mapOf("url" to u, "reason" to "download", "userGesture" to consumeTap())) }
+    // Observes only; the page still gets every touch.
+    val slop = ViewConfiguration.get(context).scaledTouchSlop
+    w.setOnTouchListener { _, e ->
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; moved = false; tapAt = 0 }
+        MotionEvent.ACTION_MOVE -> if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > slop) moved = true
+        MotionEvent.ACTION_UP -> if (!moved) tapAt = SystemClock.uptimeMillis()
+        MotionEvent.ACTION_CANCEL -> tapAt = 0
+      }
+      false
+    }
     installScripts(w, main)
     return w
   }
 
   private fun installScripts(w: WebView, main: Boolean) {
+    val deny = denyScript
+    // Runs without the message listener, so it comes before the early return below.
+    val denyInPage = deny != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    if (deny != null && !denyInPage) WebViewCompat.addDocumentStartJavaScript(w, deny, setOf("*"))
+    if (denyInPage && main) pageStartScripts = listOf(deny!!)
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(w, "meraBridge", setOf("*")) { _, message, origin, isMainFrame, proxy ->
       if (message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
@@ -139,11 +195,18 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       consent?.let { WebViewCompat.addDocumentStartJavaScript(w, it, setOf("*")) }
       translate?.let { WebViewCompat.addDocumentStartJavaScript(w, it, setOf("*")) }
     } else if (main) {
-      pageStartScripts = listOfNotNull(consent, translate)
+      pageStartScripts = listOfNotNull(deny, consent, translate)
     }
   }
 
   private var pageStartScripts: List<String> = emptyList()
+
+  // A tap that ended without moving in the last TAP_WINDOW_MS counts once.
+  private fun consumeTap(): Boolean {
+    val ok = tapAt != 0L && SystemClock.uptimeMillis() - tapAt <= TAP_WINDOW_MS
+    tapAt = 0
+    return ok
+  }
 
   internal fun reply(replyId: String, data: String) {
     val (proxy, _) = replies.remove(replyId) ?: return
@@ -184,17 +247,19 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     return false
   }
 
-  private inner class Client(private val main: Boolean) : WebViewClient() {
+  private inner class Client(private val main: Boolean, private val cap: DialogCap) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       val uri = request.url
       val scheme = uri.scheme?.lowercase()
       if (scheme == "http" || scheme == "https") {
         if (request.isForMainFrame && isHandedOff(uri.host)) {
-          onExternalUrl(mapOf("url" to uri.toString(), "reason" to "handoff"))
+          onExternalUrl(mapOf("url" to uri.toString(), "reason" to "handoff", "userGesture" to request.hasGesture()))
           return true
         }
         return false
       }
+      // A page that sends the top frame to a data: URL is a spoofing trick; Chromium already blocks renderer-initiated ones, this also covers popups.
+      if (scheme == "data" && request.isForMainFrame) return true
       if (scheme == "about" || scheme == "blob" || scheme == "data") return false
       // A frame that is not the top document never gets to launch another app.
       if (!request.isForMainFrame) return true
@@ -205,12 +270,13 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
           if (fb != null && (fb.startsWith("https:") || fb.startsWith("http:"))) { view.loadUrl(fb); return true }
         }
       }
-      onExternalUrl(mapOf("url" to uri.toString(), "reason" to "scheme"))
+      onExternalUrl(mapOf("url" to uri.toString(), "reason" to "scheme", "userGesture" to request.hasGesture()))
       return true
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-      if (!main) return
+      cap.reset()
+      if (!main) { popupLabels[view]?.text = hostOf(url); return }
       loading = true
       progress = 0.0
       pageStartScripts.forEach { view.evaluateJavascript(it, null) }
@@ -225,7 +291,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-      if (main) emitNavigation()
+      if (main) emitNavigation() else popupLabels[view]?.text = hostOf(url)
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -239,16 +305,59 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       if (view !== web) return true
       val u = view.url ?: ""
       removeView(view)
+      dialogCaps.remove(view)
       view.destroy()
       web = null
-      loadedUrl = null
       onLoadError(mapOf("url" to u, "code" to -1, "description" to "The page stopped working"))
+      val now = SystemClock.uptimeMillis()
+      val recent = crashes.getOrPut(u) { ArrayDeque() }
+      while (recent.isNotEmpty() && now - recent.first() > CRASH_WINDOW_MS) recent.removeFirst()
+      if (recent.size >= CRASH_CAP) { loadedUrl = url; return true } // the host shows the error
+      recent.addLast(now)
+      loadedUrl = null
+      resumeUrl = u.ifEmpty { null }
       propsDidUpdate()
       return true
     }
   }
 
-  private inner class Chrome(private val main: Boolean) : WebChromeClient() {
+  private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
+
+  private inner class Chrome(private val main: Boolean, private val cap: DialogCap) : WebChromeClient() {
+    internal var onClose: (() -> Unit)? = null
+
+    override fun onCloseWindow(window: WebView) { onClose?.invoke() }
+
+    // Past the cap a dialog is answered as cancelled without showing; under it the default dialog shows.
+    override fun onJsAlert(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+      if (cap.allow()) return false
+      result.cancel()
+      return true
+    }
+
+    override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+      if (cap.allow()) return false
+      result.cancel()
+      return true
+    }
+
+    override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult): Boolean {
+      if (cap.allow()) return false
+      result.cancel()
+      return true
+    }
+
+    // Never trap the reader on a page.
+    override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+      result.confirm()
+      return true
+    }
+
+    // A reading browser never shares location, camera or microphone.
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) = callback.invoke(origin, false, false)
+
+    override fun onPermissionRequest(request: android.webkit.PermissionRequest) = request.deny()
+
     override fun onProgressChanged(view: WebView, newProgress: Int) {
       if (!main) return
       progress = newProgress / 100.0
@@ -261,6 +370,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
       val activity = appContext.currentActivity
+      if (!main) return false // a popup cannot open another
       if (!isUserGesture || activity == null) {
         onPopupBlocked(mapOf("url" to (view.hitTestResult.extra ?: "")))
         return false
@@ -271,9 +381,11 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       frame.addView(child, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
       val close = Button(activity).apply { text = "Close"; setOnClickListener { closePopup(dialog, child) } }
       frame.addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-      child.webChromeClient = object : WebChromeClient() {
-        override fun onCloseWindow(window: WebView) = closePopup(dialog, child)
-      }
+      // The address the reader is really on, since a popup has no URL bar.
+      val label = TextView(activity).apply { setTextColor(android.graphics.Color.WHITE); textSize = 16f; setPadding(32, 24, 32, 24) }
+      frame.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+      popupLabels[child] = label
+      (child.webChromeClient as Chrome).onClose = { closePopup(dialog, child) }
       dialog.setContentView(frame)
       dialog.setOnCancelListener { closePopup(dialog, child) }
       popups.add(dialog to child)
@@ -287,6 +399,8 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   private fun closePopup(dialog: Dialog, child: WebView) {
     if (!popups.remove(dialog to child)) return
     dialog.dismiss()
+    popupLabels.remove(child)
+    dialogCaps.remove(child)
     (child.parent as? ViewGroup)?.removeView(child)
     child.destroy()
   }
@@ -295,6 +409,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     popups.toList().forEach { closePopup(it.first, it.second) }
     replies.clear()
     val w = web ?: return
+    dialogCaps.remove(w)
     web = null
     removeView(w)
     w.stopLoading()

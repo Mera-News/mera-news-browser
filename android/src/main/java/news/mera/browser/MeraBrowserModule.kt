@@ -69,6 +69,7 @@ class MeraBrowserModule : Module() {
       Prop("container") { view: MeraBrowserView, c: ContainerProp -> view.container = c }
       Prop("translateScript") { view: MeraBrowserView, s: String? -> view.translateScript = s }
       Prop("consentScript") { view: MeraBrowserView, s: String? -> view.consentScript = s }
+      Prop("denyScript") { view: MeraBrowserView, s: String? -> view.denyScript = s }
       Prop("handoffHosts") { view: MeraBrowserView, h: List<String> -> view.handoffHosts = h.map { it.lowercase() } }
 
       OnViewDidUpdateProps { view: MeraBrowserView -> view.propsDidUpdate() }
