@@ -84,7 +84,9 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var handoffHosts: List<String> = emptyList()
   // permissions, motionSensors, dialogLimit, httpsUpgrade; a missing key is on. Only permissions and dialogLimit apply here.
   internal var protections: Map<String, Boolean> = emptyMap()
-  private fun on(key: String) = protections[key] ?: true
+  // Snapshot taken when the main web view is built, so a later prop change waits for the next view.
+  private var builtProtections: Map<String, Boolean> = emptyMap()
+  private fun on(key: String) = builtProtections[key] ?: true
 
   internal var web: WebView? = null
   private var loadedUrl: String? = null
@@ -157,6 +159,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   internal fun userNavigated() { web?.let { dialogCaps[it]?.reset() } }
 
   private fun buildWebView(main: Boolean): WebView {
+    if (main) builtProtections = protections
     val w = WebView(context)
     // Must come before the first load; the popup shares the opener's profile so window.opener keeps working.
     profileId?.let {

@@ -85,7 +85,9 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   var handoffHosts: [String] = []
   /// permissions, motionSensors, dialogLimit, httpsUpgrade; a missing key is on.
   var protections: [String: Bool] = [:]
-  private func on(_ key: String) -> Bool { protections[key] ?? true }
+  // Snapshot taken when the web view is built, so a later prop change waits for the next view.
+  private var builtProtections: [String: Bool] = [:]
+  private func on(_ key: String) -> Bool { builtProtections[key] ?? true }
   private(set) var webView: WKWebView?
 
   private static let world = WKContentWorld.world(name: "mera")
@@ -138,6 +140,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   }
 
   private func makeWebView() -> WKWebView {
+    builtProtections = protections
     let (store, id) = Containers.store(for: container)
     containerId = id
     if let id { Containers.retain(id) }

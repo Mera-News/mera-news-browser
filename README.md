@@ -217,7 +217,7 @@ Opt-in: `globalPrivacyControl` sets `navigator.globalPrivacyControl`. The `Sec-G
 
 ## Privacy
 
-Sites cannot use your location, camera or microphone. A reading browser has no use for them, so every request is denied without a prompt, and the web APIs (`navigator.geolocation`, `navigator.permissions.query`, `getUserMedia`) answer as if the user had said no. This is always on and has no prop.
+Sites cannot use your location, camera or microphone. A reading browser has no use for them, so every request is denied without a prompt, and the web APIs (`navigator.geolocation`, `navigator.permissions.query`, `getUserMedia`) answer as if the user had said no. This is on by default and is turned off with `protections.permissions: false`, which removes the permission parts of the deny script and leaves the engine default.
 
 The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
 

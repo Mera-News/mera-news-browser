@@ -93,7 +93,7 @@ replies older than 60 seconds are dropped by native.
 
 ### Permissions
 
-Location, camera and microphone are always denied, in the main view and in popups. There is no prop.
+Location, camera and microphone are denied by default, in the main view and in popups. `protections.permissions: false` turns this off (see below).
 
 - iOS: `webView(_:requestMediaCapturePermissionFor:initiatedByFrame:type:decisionHandler:)` answers `.deny`
   (iOS 15+). Device orientation and motion are denied as well (see the table below).
