@@ -19,5 +19,6 @@ writeFileSync(
   fileURLToPath(new URL('src/injected/generated.ts', root)),
   header +
     lit(await bundle('src/injected/walker.ts')).replace('%NAME', 'TRANSLATE_SCRIPT') +
-    lit(await bundle('src/injected/consent-glue.ts')).replace('%NAME', 'CONSENT_SCRIPT'),
+    lit(await bundle('src/injected/consent-glue.ts')).replace('%NAME', 'CONSENT_SCRIPT') +
+    lit(await bundle('src/injected/deny-permissions.ts')).replace('%NAME', 'DENY_PERMISSIONS_SCRIPT'),
 );

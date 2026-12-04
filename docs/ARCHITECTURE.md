@@ -2,7 +2,7 @@
 
 mera-news-browser is an Expo module. One native view wraps `WKWebView` on iOS and
 `android.webkit.WebView` on Android. Everything a feature needs beyond the native primitives lives
-in TypeScript (`src/`) and in two scripts injected into pages (`src/injected/`).
+in TypeScript (`src/`) and in three scripts injected into pages (`src/injected/`).
 
 ```
  your app ──props──▶ <BrowserView> (src/BrowserView.tsx)
@@ -54,6 +54,7 @@ Props (all except `source` are read once at mount; remount the view to change th
 | `container` | `{ kind: 'site', siteKey: string } \| { kind: 'ephemeral' }` | |
 | `translateScript` | `string \| null` | Injected at document start, main frame only, isolated world where available. Channel `page`. |
 | `consentScript` | `string \| null` | Injected at document start, every frame where available, page world. Channel `consent`. |
+| `denyScript` | `string` | Always set by `BrowserView`. Injected at document start, every frame, page world (iOS `.page`, `forMainFrameOnly` false; Android `addDocumentStartJavaScript("*")`, else main frame at `onPageStarted`). See "Safety defaults". |
 | `handoffHosts` | `string[]` | Hosts (exact or `*.` suffix) whose navigations are cancelled and sent to `onExternalUrl`. |
 
 Events:
@@ -62,7 +63,7 @@ Events:
 |---|---|
 | `onNavigation` | `{ url, title, loading, progress, canGoBack, canGoForward }` |
 | `onMessage` | `{ channel: 'page' \| 'consent', data: string, origin: string, isMainFrame: boolean, replyId: string }` |
-| `onExternalUrl` | `{ url, reason: 'scheme' \| 'handoff' \| 'download' }` |
+| `onExternalUrl` | `{ url, reason: 'scheme' \| 'handoff' \| 'download', userGesture: boolean }` |
 | `onPopupBlocked` | `{ url }` |
 | `onLoadError` | `{ url, code: number, description: string }` |
 
@@ -89,6 +90,39 @@ The shim wraps each message as `{ seq, channel, data }`. The host answers with
 `WKScriptMessageHandlerWithReply` reply handler; Android through the frame's
 `JavaScriptReplyProxy`, and the shim matches `seq`. A message gets at most one reply. Pending
 replies older than 60 seconds are dropped by native.
+
+### Permissions
+
+Location, camera and microphone are always denied, in the main view and in popups. There is no prop.
+
+- iOS: `webView(_:requestMediaCapturePermissionFor:initiatedByFrame:type:decisionHandler:)` answers `.deny`
+  (iOS 15+). Device orientation and motion are denied as well (see the table below).
+- Android: `onGeolocationPermissionsShowPrompt` invokes the callback with `false`, `onPermissionRequest`
+  calls `deny()`, and `setGeolocationEnabled(false)` is set on every WebView.
+- Both: WebKit has no public geolocation hook, so `denyScript` (`src/injected/deny-permissions.ts`) makes
+  `navigator.geolocation.getCurrentPosition` and `watchPosition` call the error callback asynchronously with
+  code 1 (`PERMISSION_DENIED`), `permissions.query` for `geolocation`, `camera` and `microphone` resolve
+  `denied`, and `getUserMedia` reject with `NotAllowedError`. It is independent of translation and consent. On
+  Android it is a document-start script in all frames, or runs at `onPageStarted` in the main frame where
+  `DOCUMENT_START_SCRIPT` is missing.
+
+`userGesture` is true only for a real tap. iOS: `navigationType == .linkActivated`, or a touch that ended without moving within the last 3 s and was not used yet (the stamp is taken at touch end and cleared once consumed). Android: `WebResourceRequest.hasGesture()` in `shouldOverrideUrlLoading`; for the `DownloadListener`, the module's own tap stamp (touch up without move within 3 s, consumed once). An older binary omits the field: hosts treat `undefined` as `false`.
+
+`BrowserView` has one more JS-only prop, `globalPrivacyControl` (default `false`, read at mount). When `true`, `denyScript` also defines a non-enumerable getter on `Navigator.prototype` that returns `true`. No `Sec-GPC` header: WebViews cannot add headers to subresources.
+
+### Safety defaults (native, no props, main view and popups)
+
+| | iOS | Android |
+|---|---|---|
+| Permissions | `requestMediaCapturePermissionFor` and `requestDeviceOrientationAndMotionPermissionFor` answer `.deny` | `setGeolocationEnabled(false)`; geolocation prompt `invoke(origin, false, false)`; `onPermissionRequest` `deny()`. Sensors left alone (ad-fraud checks read them) |
+| Dialog loops | After 3 alert/confirm/prompt in 10 s per main-frame navigation, the rest complete as cancel without showing. Never silenced by origin | Same counter in `onJsAlert`/`onJsConfirm`/`onJsPrompt`; under the cap the default dialog shows. `onJsBeforeUnload` calls `confirm()` |
+| Popup address | `PopupController` observes the web view URL; title is its host, page title at most a subtitle | Popup dialog has a host label updated in `doUpdateVisitedHistory` |
+| Crash reload | Max 2 automatic reloads per URL per 60 s, then the error path (`onLoadError`) | Same, reloading the crashed page's current URL, not `initialUrl` |
+| Top-level `data:` | Page-initiated main-frame navigation to `data:` is cancelled in `decidePolicyFor` | Cancelled in `shouldOverrideUrlLoading` for the main frame. Chromium already blocks renderer-initiated top-level `data:` navigation; this is a backstop. Iframes, images, downloads unaffected |
+| HTTPS upgrade | Main-frame `http://` is retried as `https://`; on a TLS or connection error the `http://` URL loads once and the host is remembered for the session. Subresources and iframes untouched | Not implemented |
+| Engine-provided (documented, not built) | `fraudulentWebsiteWarningEnabled` (default on), popups without a tap blocked, third-party cookie rules | Safe Browsing interstitial (`onSafeBrowsingHit` is not overridden), popups without a tap blocked, third-party cookie rules |
+
+Not blocked on purpose: ads, ad measurement, popups opened by a tap.
 
 ### Popups and navigation
 

@@ -76,8 +76,9 @@ Props are read when the view mounts. Changing `container`, `consent`, or whether
 | `consent` | `CookieMode` | Cookie banner handling. |
 | `translation` | `TranslationOptions` | Optional. Without it nothing is injected for translation. |
 | `handoffHosts` | `string[]` | Hosts (exact, or `*.example.com`) whose navigations are cancelled and sent to `onExternalUrl` with reason `handoff`. |
+| `globalPrivacyControl` | `boolean` | Default `false`. When `true`, pages see `navigator.globalPrivacyControl === true`. No `Sec-GPC` header is sent: web views cannot add headers to subresource requests. |
 | `onNavigation` | `(e: { url, title, loading, progress, canGoBack, canGoForward }) => void` | |
-| `onExternalUrl` | `(e: { url, reason: 'scheme' \| 'handoff' \| 'download' }) => void` | A non-web scheme, a handed-off host or a download. Open it yourself. |
+| `onExternalUrl` | `(e: { url, reason: 'scheme' \| 'handoff' \| 'download', userGesture }) => void` | A non-web scheme, a handed-off host or a download. Open it yourself. `userGesture` is true only when a real tap caused it. A host on an older native binary gets `undefined`: treat that as `false`. |
 | `onPopupBlocked` | `(e: { url }) => void` | A new window with no user gesture. |
 | `onLoadError` | `(e: { url, code, description }) => void` | |
 | `onConsent` | `(e: ConsentEvent) => void` | |
@@ -189,9 +190,31 @@ The page can talk to the host over a message channel. Native reports the sender'
 
 A page can read the consent channel (it runs in the page world) and, on Android, both. The worst a forged message can do is ask for text to be translated or report a fake consent result. No message reaches anything else. A page opening a new window without a gesture is blocked, and a non-web scheme is cancelled and given to you. Android `intent:` links are opened only from the top document.
 
+## Safety defaults
+
+Always on, no props, main view and popups alike.
+
+Blocked:
+
+- Location, camera and microphone: every request is denied without a prompt, and the page APIs report "denied". iOS also denies device orientation and motion requests. Android leaves motion sensors alone, because ad-fraud checks read them.
+- Dialog loops: after 3 `alert`, `confirm` or `prompt` dialogs within 10 seconds on one page load, further ones are cancelled without showing. Nothing is silenced by site. Android answers `beforeunload` with "leave", so a page cannot trap the reader. (WKWebView has no such dialog.)
+- Popup address: a popup shows the real host of its current page as its title, so a page cannot dress up a popup as another site.
+- Crash loops: after a web content process crash the page reloads at most 2 times per URL per 60 seconds, then the error is reported through `onLoadError`. Android reloads the page that crashed, not `initialUrl`.
+- Pages that navigate the top window to a `data:` URL are stopped. Chromium already blocks this on Android; the iOS view cancels it. `data:` in iframes, images and downloads is untouched.
+- iOS only: an `http://` main-frame navigation is tried as `https://` first. If that fails with a TLS or connection error, the `http://` page loads once, and the host is remembered as http-only for the session. Subresources and iframes are not touched. Android does not do this yet.
+- Downloads and non-web schemes are never opened by the package. They go to `onExternalUrl`, with `userGesture` saying whether a tap caused them, so you can ignore ones a page started alone.
+
+Provided by the platform engines, not built here: phishing and malware warnings (iOS fraudulent-website warning, Android Safe Browsing), blocking of popups with no tap, third-party cookie rules, and blocking of cross-origin iframes that navigate the top page without a tap.
+
+Deliberately not blocked: ads, ad measurement and tapped popups. Nothing here filters content.
+
+Opt-in: `globalPrivacyControl` sets `navigator.globalPrivacyControl`. The `Sec-GPC` request header is not sent, because web views cannot add headers to subresource requests.
+
 ## Privacy
 
-The package sends nothing anywhere. Page text goes only to the `translate()` you supply. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
+Sites cannot use your location, camera or microphone. A reading browser has no use for them, so every request is denied without a prompt, and the web APIs (`navigator.geolocation`, `navigator.permissions.query`, `getUserMedia`) answer as if the user had said no. This is always on and has no prop.
+
+The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
 
 ## Example app
 

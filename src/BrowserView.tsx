@@ -3,6 +3,7 @@ import { createElement, forwardRef, useEffect, useImperativeHandle, useRef } fro
 import { Platform } from 'react-native';
 import { createBridge } from './bridge';
 import { CONSENT_SCRIPT, TRANSLATE_SCRIPT } from './injected/generated';
+import { buildDenyScript } from './deny-script';
 import { createConsentHost } from './consent/host';
 import { getNativeView, isBrowserAvailable } from './native';
 import { createPageTranslator } from './translate/page-translator';
@@ -14,8 +15,9 @@ export interface BrowserViewProps {
   consent: CookieMode;
   translation?: TranslationOptions;
   handoffHosts?: string[];
+  globalPrivacyControl?: boolean;
   onNavigation?(e: { url: string; title: string; loading: boolean; progress: number; canGoBack: boolean; canGoForward: boolean }): void;
-  onExternalUrl?(e: { url: string; reason: 'scheme' | 'handoff' | 'download' }): void;
+  onExternalUrl?(e: { url: string; reason: 'scheme' | 'handoff' | 'download'; userGesture: boolean }): void;
   onPopupBlocked?(e: { url: string }): void;
   onLoadError?(e: { url: string; code: number; description: string }): void;
   onConsent?(e: ConsentEvent): void;
@@ -106,6 +108,7 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     container: props.container.kind === 'site' ? { kind: 'site', siteKey: props.container.key } : props.container,
     translateScript: props.translation ? TRANSLATE_SCRIPT : null,
     consentScript: props.consent !== 'off' ? CONSENT_SCRIPT : null,
+    denyScript: buildDenyScript(props.globalPrivacyControl),
     handoffHosts: props.handoffHosts ?? [],
     onMessage,
     onNavigation: (e: any) => {
