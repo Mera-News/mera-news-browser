@@ -23,7 +23,6 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
@@ -92,6 +91,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   private val dialogCaps = HashMap<WebView, DialogCap>()
   private val crashes = HashMap<String, ArrayDeque<Long>>()
   private var resumeUrl: String? = null
+  private var crashedUrl: String? = null // set once the automatic reload cap is hit, so the host's Retry can reopen it
   private var tapAt = 0L
   private var downX = 0f
   private var downY = 0f
@@ -116,6 +116,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     val resume = resumeUrl
     resumeUrl = null
+    web?.let { dialogCaps[it]?.reset() } // a host-driven load is a reader navigation
     if (resume != null) {
       // Back from a renderer crash: reopen the page that died, not the entry url.
       loadedUrl = target
@@ -130,6 +131,23 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       web?.loadUrl(target)
     }
   }
+
+  // The host's reload: a page whose renderer kept crashing has no WebView, so Retry rebuilds it. Not counted toward the crash cap.
+  internal fun reloadPage() {
+    val w = web
+    val crashed = crashedUrl
+    if (w == null || crashed != null) {
+      resumeUrl = crashed ?: url
+      crashedUrl = null
+      loadedUrl = null
+      propsDidUpdate()
+    } else {
+      dialogCaps[w]?.reset()
+      w.reload()
+    }
+  }
+
+  internal fun userNavigated() { web?.let { dialogCaps[it]?.reset() } }
 
   private fun buildWebView(main: Boolean): WebView {
     val w = WebView(context)
@@ -251,6 +269,8 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       val uri = request.url
       val scheme = uri.scheme?.lowercase()
+      // Only reader-caused navigations reset the dialog cap; a page reloading itself must not.
+      if (request.isForMainFrame && request.hasGesture()) cap.reset()
       if (scheme == "http" || scheme == "https") {
         if (request.isForMainFrame && isHandedOff(uri.host)) {
           onExternalUrl(mapOf("url" to uri.toString(), "reason" to "handoff", "userGesture" to request.hasGesture()))
@@ -275,8 +295,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-      cap.reset()
-      if (!main) { popupLabels[view]?.text = hostOf(url); return }
+      if (!main) { popupLabels[view]?.text = popupHost(view, url); return }
       loading = true
       progress = 0.0
       pageStartScripts.forEach { view.evaluateJavascript(it, null) }
@@ -291,7 +310,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-      if (main) emitNavigation() else popupLabels[view]?.text = hostOf(url)
+      if (main) emitNavigation() else popupLabels[view]?.text = popupHost(view, url)
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -312,7 +331,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       val now = SystemClock.uptimeMillis()
       val recent = crashes.getOrPut(u) { ArrayDeque() }
       while (recent.isNotEmpty() && now - recent.first() > CRASH_WINDOW_MS) recent.removeFirst()
-      if (recent.size >= CRASH_CAP) { loadedUrl = url; return true } // the host shows the error
+      if (recent.size >= CRASH_CAP) { crashedUrl = u.ifEmpty { url }; loadedUrl = url; return true } // the host shows the error
       recent.addLast(now)
       loadedUrl = null
       resumeUrl = u.ifEmpty { null }
@@ -322,6 +341,9 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   }
 
   private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
+
+  // A URL with no host (about:blank, about:srcdoc) shows the opener's host, as Chrome shows the initiator.
+  private fun popupHost(popup: WebView, url: String?): String = hostOf(url).ifEmpty { hostOf(web?.url) }
 
   private inner class Chrome(private val main: Boolean, private val cap: DialogCap) : WebChromeClient() {
     internal var onClose: (() -> Unit)? = null
@@ -377,13 +399,19 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       }
       val child = buildWebView(main = false)
       val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-      val frame = FrameLayout(activity)
-      frame.addView(child, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+      // A solid bar above the page, so the page cannot draw over or hide the real address.
+      val frame = android.widget.LinearLayout(activity).apply { orientation = android.widget.LinearLayout.VERTICAL }
+      val bar = android.widget.LinearLayout(activity).apply {
+        orientation = android.widget.LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(android.graphics.Color.rgb(32, 33, 36))
+      }
+      val label = TextView(activity).apply { setTextColor(android.graphics.Color.WHITE); textSize = 16f; setPadding(32, 24, 32, 24); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+      bar.addView(label, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
       val close = Button(activity).apply { text = "Close"; setOnClickListener { closePopup(dialog, child) } }
-      frame.addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-      // The address the reader is really on, since a popup has no URL bar.
-      val label = TextView(activity).apply { setTextColor(android.graphics.Color.WHITE); textSize = 16f; setPadding(32, 24, 32, 24) }
-      frame.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+      bar.addView(close, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+      frame.addView(bar, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+      frame.addView(child, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
       popupLabels[child] = label
       (child.webChromeClient as Chrome).onClose = { closePopup(dialog, child) }
       dialog.setContentView(frame)

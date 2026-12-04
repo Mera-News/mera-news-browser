@@ -75,9 +75,9 @@ class MeraBrowserModule : Module() {
       OnViewDidUpdateProps { view: MeraBrowserView -> view.propsDidUpdate() }
       OnViewDestroys { view: MeraBrowserView -> view.destroyBrowser() }
 
-      AsyncFunction("goBack") { view: MeraBrowserView -> view.web?.let { if (it.canGoBack()) it.goBack() } }.runOnQueue(Queues.MAIN)
-      AsyncFunction("goForward") { view: MeraBrowserView -> view.web?.let { if (it.canGoForward()) it.goForward() } }.runOnQueue(Queues.MAIN)
-      AsyncFunction("reload") { view: MeraBrowserView -> view.web?.reload() }.runOnQueue(Queues.MAIN)
+      AsyncFunction("goBack") { view: MeraBrowserView -> view.web?.let { if (it.canGoBack()) { view.userNavigated(); it.goBack() } } }.runOnQueue(Queues.MAIN)
+      AsyncFunction("goForward") { view: MeraBrowserView -> view.web?.let { if (it.canGoForward()) { view.userNavigated(); it.goForward() } } }.runOnQueue(Queues.MAIN)
+      AsyncFunction("reload") { view: MeraBrowserView -> view.reloadPage() }.runOnQueue(Queues.MAIN)
       AsyncFunction("stopLoading") { view: MeraBrowserView -> view.web?.stopLoading() }.runOnQueue(Queues.MAIN)
       AsyncFunction("reply") { view: MeraBrowserView, replyId: String, data: String -> view.reply(replyId, data) }.runOnQueue(Queues.MAIN)
       AsyncFunction("evaluateInPage") { view: MeraBrowserView, js: String -> view.web?.evaluateJavascript(js, null) }.runOnQueue(Queues.MAIN)
