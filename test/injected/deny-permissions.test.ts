@@ -7,11 +7,12 @@ let calls: string[];
 beforeEach(() => {
   calls = [];
   const def = (o: any, k: string, v: any) => Object.defineProperty(o, k, { value: v, configurable: true, writable: true });
-  def(navigator, 'geolocation', {
-    getCurrentPosition: (ok: any) => { calls.push('real-get'); ok({}); },
-    watchPosition: (ok: any) => { calls.push('real-watch'); ok({}); return 9; },
-    clearWatch: () => {},
-  });
+  class Geolocation {
+    getCurrentPosition(ok: any) { calls.push('real-get'); ok({}); }
+    watchPosition(ok: any) { calls.push('real-watch'); ok({}); return 9; }
+    clearWatch() {}
+  }
+  def(navigator, 'geolocation', new Geolocation());
   def(navigator, 'permissions', { query: async (d: any) => ({ state: 'prompt', real: d.name }) });
   def(navigator, 'mediaDevices', { getUserMedia: async () => { calls.push('real-media'); return {}; } });
   jest.resetModules();
@@ -46,4 +47,20 @@ test('getUserMedia rejects with NotAllowedError', async () => {
   await expect(navigator.mediaDevices.getUserMedia({ video: true })).rejects.toMatchObject({ name: 'NotAllowedError' });
   await flush();
   expect(calls).toEqual([]);
+});
+
+test('the prototype originals are denied too', async () => {
+  const ok = jest.fn(), err = jest.fn();
+  const proto = Object.getPrototypeOf(navigator.geolocation);
+  proto.getCurrentPosition.call(navigator.geolocation, ok, err);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(err).toHaveBeenCalledTimes(1);
+  expect(ok).not.toHaveBeenCalled();
+  expect(calls).toEqual([]);
+});
+
+test('a denied permission status is an EventTarget', async () => {
+  const s: any = await navigator.permissions.query({ name: 'geolocation' } as any);
+  expect(typeof s.addEventListener).toBe('function');
+  expect(() => s.addEventListener('change', () => {})).not.toThrow();
 });

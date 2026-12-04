@@ -200,7 +200,7 @@ Blocked:
 - Dialog loops: after 3 `alert`, `confirm` or `prompt` dialogs within 10 seconds on one page load, further ones are cancelled without showing. Nothing is silenced by site. Android answers `beforeunload` with "leave", so a page cannot trap the reader. (WKWebView has no such dialog.)
 - Popup address: a popup shows the real host of its current page as its title, so a page cannot dress up a popup as another site.
 - Crash loops: after a web content process crash the page reloads at most 2 times per URL per 60 seconds, then the error is reported through `onLoadError`. Android reloads the page that crashed, not `initialUrl`.
-- Pages that navigate the top window to a `data:` URL are stopped. Chromium already blocks this on Android; the iOS view cancels it. `data:` in iframes, images and downloads is untouched.
+- Pages that navigate the top window to a `data:` URL are stopped. Both platforms cancel it (iOS in `decidePolicyFor`, Android in `shouldOverrideUrlLoading`). `data:` in iframes, images and downloads is untouched.
 - iOS only: an `http://` main-frame navigation is tried as `https://` first. If that fails with a TLS or connection error, the `http://` page loads once, and the host is remembered as http-only for the session. Subresources and iframes are not touched. Android does not do this yet.
 - Downloads and non-web schemes are never opened by the package. They go to `onExternalUrl`, with `userGesture` saying whether a tap caused them, so you can ignore ones a page started alone.
 

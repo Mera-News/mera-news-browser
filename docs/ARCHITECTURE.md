@@ -118,7 +118,7 @@ Location, camera and microphone are always denied, in the main view and in popup
 | Dialog loops | After 3 alert/confirm/prompt in 10 s per main-frame navigation, the rest complete as cancel without showing. Never silenced by origin | Same counter in `onJsAlert`/`onJsConfirm`/`onJsPrompt`; under the cap the default dialog shows. `onJsBeforeUnload` calls `confirm()` |
 | Popup address | `PopupController` observes the web view URL; title is its host, page title at most a subtitle | Popup dialog has a host label updated in `doUpdateVisitedHistory` |
 | Crash reload | Max 2 automatic reloads per URL per 60 s, then the error path (`onLoadError`) | Same, reloading the crashed page's current URL, not `initialUrl` |
-| Top-level `data:` | Page-initiated main-frame navigation to `data:` is cancelled in `decidePolicyFor` | Cancelled in `shouldOverrideUrlLoading` for the main frame. Chromium already blocks renderer-initiated top-level `data:` navigation; this is a backstop. Iframes, images, downloads unaffected |
+| Top-level `data:` | Page-initiated main-frame navigation to `data:` is cancelled in `decidePolicyFor` | Cancelled in `shouldOverrideUrlLoading` for the main frame. Iframes, images, downloads unaffected |
 | HTTPS upgrade | Main-frame `http://` is retried as `https://`; on a TLS or connection error the `http://` URL loads once and the host is remembered for the session. Subresources and iframes untouched | Not implemented |
 | Engine-provided (documented, not built) | `fraudulentWebsiteWarningEnabled` (default on), popups without a tap blocked, third-party cookie rules | Safe Browsing interstitial (`onSafeBrowsingHit` is not overridden), popups without a tap blocked, third-party cookie rules |
 
