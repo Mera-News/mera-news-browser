@@ -77,6 +77,7 @@ Props are read when the view mounts. Changing `container`, `consent`, or whether
 | `translation` | `TranslationOptions` | Optional. Without it nothing is injected for translation. |
 | `handoffHosts` | `string[]` | Hosts (exact, or `*.example.com`) whose navigations are cancelled and sent to `onExternalUrl` with reason `handoff`. |
 | `globalPrivacyControl` | `boolean` | Default `false`. When `true`, pages see `navigator.globalPrivacyControl === true`. No `Sec-GPC` header is sent: web views cannot add headers to subresource requests. |
+| `protections` | `{ permissions?, motionSensors?, dialogLimit?, httpsUpgrade? }` | Every field defaults to `true` (on). See Safety defaults. |
 | `onNavigation` | `(e: { url, title, loading, progress, canGoBack, canGoForward }) => void` | |
 | `onExternalUrl` | `(e: { url, reason: 'scheme' \| 'handoff' \| 'download', userGesture }) => void` | A non-web scheme, a handed-off host or a download. Open it yourself. `userGesture` is true only when a real tap caused it. A host on an older native binary gets `undefined`: treat that as `false`. |
 | `onPopupBlocked` | `(e: { url }) => void` | A new window with no user gesture. |
@@ -192,7 +193,9 @@ A page can read the consent channel (it runs in the page world) and, on Android,
 
 ## Safety defaults
 
-Always on, no props, main view and popups alike, except the iOS HTTPS upgrade (main view only; popups are not upgraded).
+On by default, main view and popups alike, except the iOS HTTPS upgrade (main view only; popups are not upgraded). Four of them can be turned off with the `protections` prop: `permissions` (location, camera, microphone), `motionSensors` (iOS), `dialogLimit` and `httpsUpgrade` (iOS). Off means the engine's own behaviour, which may show the system prompt. Popup address, the crash-reload cap and the `data:` block have no switch.
+
+`protections` is read when the view is built, like `globalPrivacyControl`: a change applies to the next view.
 
 `globalPrivacyControl` is read when the view is built. A change applies to the next view; a host that needs it at once remounts the view, as it does for a cookie-mode change.
 

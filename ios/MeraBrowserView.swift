@@ -83,6 +83,9 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   var consentScript: String?
   var denyScript: String?
   var handoffHosts: [String] = []
+  /// permissions, motionSensors, dialogLimit, httpsUpgrade; a missing key is on.
+  var protections: [String: Bool] = [:]
+  private func on(_ key: String) -> Bool { protections[key] ?? true }
   private(set) var webView: WKWebView?
 
   private static let world = WKContentWorld.world(name: "mera")
@@ -256,14 +259,14 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
       return decisionHandler(.cancel)
     }
     // https sent the reader back to http: the site wants http, so stop upgrading it.
-    if action.targetFrame?.isMainFrame == true, scheme == "http", webView === self.webView, let host = url.host?.lowercased(), upgrading[host] != nil {
+    if on("httpsUpgrade"), action.targetFrame?.isMainFrame == true, scheme == "http", webView === self.webView, let host = url.host?.lowercased(), upgrading[host] != nil {
       Self.httpHosts.insert(host)
       upgrading[host] = nil
       return decisionHandler(.allow)
     }
     // Only a top-level GET to a host that has not failed over https; frames and subresources are WebKit's business.
     // History and reload stay as they are, so Back can never be pushed forward again.
-    if action.targetFrame?.isMainFrame == true, scheme == "http", action.request.httpMethod == "GET", webView === self.webView,
+    if on("httpsUpgrade"), action.targetFrame?.isMainFrame == true, scheme == "http", action.request.httpMethod == "GET", webView === self.webView,
        ![.backForward, .reload].contains(action.navigationType),
        let host = url.host?.lowercased(), !Self.httpHosts.contains(host), upgrading[host] == nil,
        var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -376,14 +379,14 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
   @available(iOS 15.0, *)
   public func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
                       initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-    decisionHandler(.deny)
+    decisionHandler(on("motionSensors") ? .deny : .prompt)
   }
 
   @available(iOS 15.0, *)
   public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                       initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                       decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-    decisionHandler(.deny)
+    decisionHandler(on("permissions") ? .deny : .prompt)
   }
 
   public func webViewDidClose(_ webView: WKWebView) {
@@ -399,7 +402,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     // Dialogs asked within a second of the last one's dismissal chain; after 3 the rest finish as cancel unseen,
     // whoever asks. A slow reader cannot slip under a wall-clock window, and only the reader's own navigation resets it.
     if dialogChain < 3, Date().timeIntervalSince(dialogEnd) > 1 { dialogChain = 0 }
-    if dialogChain >= 3 {
+    if on("dialogLimit"), dialogChain >= 3 {
       dialogEnd = Date()
       return cancelled()
     }

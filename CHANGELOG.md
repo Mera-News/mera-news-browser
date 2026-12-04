@@ -3,6 +3,7 @@
 ## 0.1.0 (unreleased)
 
 - Safety defaults, always on: location, camera and microphone are denied (native requests and the `geolocation`, `permissions.query` and `getUserMedia` page APIs); dialogs asked within 1 s of the previous one's dismissal chain, and after 3 the rest are cancelled unseen; popups show their real host; a crash reloads at most twice per minute per host; page-made top-level `data:` navigations are stopped; on iOS `http://` pages try `https://` first. Ads, ad measurement and tapped popups are not blocked.
+- New prop `protections` turns off the permission block, the iOS motion block, the dialog cap and the iOS HTTPS upgrade; every field defaults to on and is read when the view is built.
 - New prop `globalPrivacyControl` sets `navigator.globalPrivacyControl`. No `Sec-GPC` header is sent.
 - `onExternalUrl` payload gains `userGesture`. Treat `undefined` (older native binary) as `false`.
 - `translation.target` can change while the view is mounted: the page is restored and translated again into the new target, with no reload or remount. Late results for the old target are dropped.

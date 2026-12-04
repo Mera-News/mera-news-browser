@@ -82,6 +82,9 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var consentScript: String? = null
   internal var denyScript: String? = null
   internal var handoffHosts: List<String> = emptyList()
+  // permissions, motionSensors, dialogLimit, httpsUpgrade; a missing key is on. Only permissions and dialogLimit apply here.
+  internal var protections: Map<String, Boolean> = emptyMap()
+  private fun on(key: String) = protections[key] ?: true
 
   internal var web: WebView? = null
   private var loadedUrl: String? = null
@@ -164,7 +167,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     w.settings.apply {
       javaScriptEnabled = true
-      setGeolocationEnabled(false)
+      setGeolocationEnabled(!on("permissions"))
       domStorageEnabled = true
       allowFileAccess = false
       allowContentAccess = false
@@ -365,7 +368,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     // so its dismissal time is known.
     private fun ask(url: String?, message: String?, result: android.webkit.JsResult, field: String? = null, cancelable: Boolean = true): Boolean {
       val activity = appContext.currentActivity
-      if (activity == null || !cap.allow()) { result.cancel(); return true }
+      if (activity == null || (on("dialogLimit") && !cap.allow())) { result.cancel(); return true }
       val input = field?.let { android.widget.EditText(activity).apply { setText(it) } }
       var answered = false
       val b = android.app.AlertDialog.Builder(activity).setTitle(hostOf(url).ifEmpty { hostOf(web?.url) }).setMessage(message)
@@ -394,9 +397,13 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
     }
 
     // A reading browser never shares location, camera or microphone.
-    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) = callback.invoke(origin, false, false)
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) {
+      if (on("permissions")) callback.invoke(origin, false, false) else super.onGeolocationPermissionsShowPrompt(origin, callback)
+    }
 
-    override fun onPermissionRequest(request: android.webkit.PermissionRequest) = request.deny()
+    override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+      if (on("permissions")) request.deny() else super.onPermissionRequest(request)
+    }
 
     override fun onProgressChanged(view: WebView, newProgress: Int) {
       if (!main) return

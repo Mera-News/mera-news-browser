@@ -54,7 +54,7 @@ Props (all except `source` are read once at mount; remount the view to change th
 | `container` | `{ kind: 'site', siteKey: string } \| { kind: 'ephemeral' }` | |
 | `translateScript` | `string \| null` | Injected at document start, main frame only, isolated world where available. Channel `page`. |
 | `consentScript` | `string \| null` | Injected at document start, every frame where available, page world. Channel `consent`. |
-| `denyScript` | `string` | Always set by `BrowserView`; read when the view is built (a change applies to the next view; remount to apply at once). Injected at document start, every frame, page world (iOS `.page`, `forMainFrameOnly` false; Android `addDocumentStartJavaScript("*")`, else main frame at `onPageStarted`). See "Safety defaults". |
+| `denyScript` | `string \| null` | Set by `BrowserView` unless `protections.permissions` is false and `globalPrivacyControl` is off; read when the view is built (a change applies to the next view; remount to apply at once). Injected at document start, every frame, page world (iOS `.page`, `forMainFrameOnly` false; Android `addDocumentStartJavaScript("*")`, else main frame at `onPageStarted`). See "Safety defaults". |
 | `handoffHosts` | `string[]` | Hosts (exact or `*.` suffix) whose navigations are cancelled and sent to `onExternalUrl`. |
 
 Events:
@@ -110,7 +110,9 @@ Location, camera and microphone are always denied, in the main view and in popup
 
 `BrowserView` has one more JS-only prop, `globalPrivacyControl` (default `false`, read when the view is built; a change applies to the next view, so remount to apply it at once). When `true`, `denyScript` also defines a non-enumerable getter on `Navigator.prototype` that returns `true`. No `Sec-GPC` header: WebViews cannot add headers to subresources.
 
-### Safety defaults (native, no props, main view and popups)
+`BrowserView` also takes `protections?: { permissions?, motionSensors?, dialogLimit?, httpsUpgrade? }`, each missing field on, read when the view is built. It is sent to native as a `protections` prop (map of the four booleans). `permissions` off: `denyScript` omits the permission parts (the GPC part is independent), iOS answers media capture with `.prompt`, Android stops denying geolocation and permission requests (the WebView default applies) and enables geolocation. `motionSensors` off: iOS answers motion requests with `.prompt` (Android: none). `dialogLimit` off: the chain cap is skipped. `httpsUpgrade` off: iOS does not upgrade `http://` (Android: none). Popup address, crash cap and `data:` block ignore it.
+
+### Safety defaults (native, main view and popups)
 
 | | iOS | Android |
 |---|---|---|

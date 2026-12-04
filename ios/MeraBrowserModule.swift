@@ -39,6 +39,7 @@ public class MeraBrowserModule: Module {
       Prop("translateScript") { (view, script: String?) in view.translateScript = script }
       Prop("consentScript") { (view, script: String?) in view.consentScript = script }
       Prop("denyScript") { (view, script: String?) in view.denyScript = script }
+      Prop("protections") { (view, p: [String: Bool]?) in view.protections = p ?? [:] }
       Prop("handoffHosts") { (view, hosts: [String]?) in view.handoffHosts = hosts ?? [] }
 
       OnViewDidUpdateProps { view in view.propsUpdated() }

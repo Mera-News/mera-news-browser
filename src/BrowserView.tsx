@@ -7,7 +7,7 @@ import { buildDenyScript } from './deny-script';
 import { createConsentHost } from './consent/host';
 import { getNativeView, isBrowserAvailable } from './native';
 import { createPageTranslator } from './translate/page-translator';
-import type { ConsentEvent, Container, CookieMode, NativeMessage, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
+import type { ConsentEvent, Container, CookieMode, NativeMessage, Protections, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
 
 export interface BrowserViewProps {
   initialUrl: string;
@@ -16,6 +16,7 @@ export interface BrowserViewProps {
   translation?: TranslationOptions;
   handoffHosts?: string[];
   globalPrivacyControl?: boolean;
+  protections?: Protections;
   onNavigation?(e: { url: string; title: string; loading: boolean; progress: number; canGoBack: boolean; canGoForward: boolean }): void;
   onExternalUrl?(e: { url: string; reason: 'scheme' | 'handoff' | 'download'; userGesture: boolean }): void;
   onPopupBlocked?(e: { url: string }): void;
@@ -108,7 +109,13 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     container: props.container.kind === 'site' ? { kind: 'site', siteKey: props.container.key } : props.container,
     translateScript: props.translation ? TRANSLATE_SCRIPT : null,
     consentScript: props.consent !== 'off' ? CONSENT_SCRIPT : null,
-    denyScript: buildDenyScript(props.globalPrivacyControl),
+    denyScript: buildDenyScript(props.globalPrivacyControl, props.protections?.permissions !== false),
+    protections: {
+      permissions: props.protections?.permissions !== false,
+      motionSensors: props.protections?.motionSensors !== false,
+      dialogLimit: props.protections?.dialogLimit !== false,
+      httpsUpgrade: props.protections?.httpsUpgrade !== false,
+    },
     handoffHosts: props.handoffHosts ?? [],
     onMessage,
     onNavigation: (e: any) => {
