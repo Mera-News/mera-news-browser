@@ -54,7 +54,7 @@ Props (all except `source` are read once at mount; remount the view to change th
 | `container` | `{ kind: 'site', siteKey: string } \| { kind: 'ephemeral' }` | |
 | `translateScript` | `string \| null` | Injected at document start, main frame only, isolated world where available. Channel `page`. |
 | `consentScript` | `string \| null` | Injected at document start, every frame where available, page world. Channel `consent`. |
-| `denyScript` | `string` | Always set by `BrowserView`. Injected at document start, every frame, page world (iOS `.page`, `forMainFrameOnly` false; Android `addDocumentStartJavaScript("*")`, else main frame at `onPageStarted`). See "Safety defaults". |
+| `denyScript` | `string` | Always set by `BrowserView`; read when the view is built (a change applies to the next view; remount to apply at once). Injected at document start, every frame, page world (iOS `.page`, `forMainFrameOnly` false; Android `addDocumentStartJavaScript("*")`, else main frame at `onPageStarted`). See "Safety defaults". |
 | `handoffHosts` | `string[]` | Hosts (exact or `*.` suffix) whose navigations are cancelled and sent to `onExternalUrl`. |
 
 Events:
@@ -108,18 +108,18 @@ Location, camera and microphone are always denied, in the main view and in popup
 
 `userGesture` is true only for a real tap. iOS: `navigationType == .linkActivated`, or a touch that ended without moving within the last 3 s and was not used yet (the stamp is taken at touch end and cleared once consumed). Android: `WebResourceRequest.hasGesture()` in `shouldOverrideUrlLoading`; for the `DownloadListener`, the module's own tap stamp (touch up without move within 3 s, consumed once). An older binary omits the field: hosts treat `undefined` as `false`.
 
-`BrowserView` has one more JS-only prop, `globalPrivacyControl` (default `false`, read at mount). When `true`, `denyScript` also defines a non-enumerable getter on `Navigator.prototype` that returns `true`. No `Sec-GPC` header: WebViews cannot add headers to subresources.
+`BrowserView` has one more JS-only prop, `globalPrivacyControl` (default `false`, read when the view is built; a change applies to the next view, so remount to apply it at once). When `true`, `denyScript` also defines a non-enumerable getter on `Navigator.prototype` that returns `true`. No `Sec-GPC` header: WebViews cannot add headers to subresources.
 
 ### Safety defaults (native, no props, main view and popups)
 
 | | iOS | Android |
 |---|---|---|
 | Permissions | `requestMediaCapturePermissionFor` and `requestDeviceOrientationAndMotionPermissionFor` answer `.deny` | `setGeolocationEnabled(false)`; geolocation prompt `invoke(origin, false, false)`; `onPermissionRequest` `deny()`. Sensors left alone (ad-fraud checks read them) |
-| Dialog loops | After 3 alert/confirm/prompt in 10 s per main-frame navigation, the rest complete as cancel without showing. Never silenced by origin | Same counter in `onJsAlert`/`onJsConfirm`/`onJsPrompt`; under the cap the default dialog shows. `onJsBeforeUnload` calls `confirm()` |
-| Popup address | `PopupController` observes the web view URL; title is its host, page title at most a subtitle | Popup dialog has a host label updated in `doUpdateVisitedHistory` |
-| Crash reload | Max 2 automatic reloads per URL per 60 s, then the error path (`onLoadError`) | Same, reloading the crashed page's current URL, not `initialUrl` |
+| Dialog loops | Chain rule: a dialog asked within 1 s of the previous one's dismissal extends the chain; after 3 the rest of that navigation complete as cancel unseen, a cancelled one restarts the 1 s gap, only reader navigation resets. Never silenced by origin | Same rule in `onJsAlert`/`onJsConfirm`/`onJsPrompt`; under the cap the module shows its own `AlertDialog` (so dismissal time is known). `onJsBeforeUnload` calls `confirm()` |
+| Popup address | `PopupController` observes the web view URL; title is its host (the opener's host for about:blank, srcdoc, blob), page title at most a subtitle | Popup dialog has a host label updated in `doUpdateVisitedHistory` (opener's host for about:blank, srcdoc, blob) |
+| Crash reload | Max 2 automatic reloads per URL per 60 s, then the error path (`onLoadError`, fired only once the cap is reached) | Same, reloading the crashed page's current URL, not `initialUrl` |
 | Top-level `data:` | Page-initiated main-frame navigation to `data:` is cancelled in `decidePolicyFor` | Cancelled in `shouldOverrideUrlLoading` for the main frame. Iframes, images, downloads unaffected |
-| HTTPS upgrade | Main-frame `http://` is retried as `https://`; on a TLS or connection error the `http://` URL loads once and the host is remembered for the session. Subresources and iframes untouched | Not implemented |
+| HTTPS upgrade | Main-frame `http://` is retried as `https://`; on a TLS or connection error the `http://` URL loads once and the host is remembered for the session, also after an https-to-http redirect. Back/forward and reload are skipped. Subresources and iframes untouched | Not implemented |
 | Engine-provided (documented, not built) | `fraudulentWebsiteWarningEnabled` (default on), popups without a tap blocked, third-party cookie rules | Safe Browsing interstitial (`onSafeBrowsingHit` is not overridden), popups without a tap blocked, third-party cookie rules |
 
 Not blocked on purpose: ads, ad measurement, popups opened by a tap.

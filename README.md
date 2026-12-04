@@ -196,12 +196,13 @@ Always on, no props, main view and popups alike.
 
 Blocked:
 
+- `denyScript` and `globalPrivacyControl` are read when the view is built. A change applies to the next view; a host that needs it at once remounts the view, as it does for a cookie-mode change.
 - Location, camera and microphone: every request is denied without a prompt, and the page APIs report "denied". iOS also denies device orientation and motion requests. Android leaves motion sensors alone, because ad-fraud checks read them.
-- Dialog loops: after 3 `alert`, `confirm` or `prompt` dialogs within 10 seconds on one page load, further ones are cancelled without showing. Nothing is silenced by site. Android answers `beforeunload` with "leave", so a page cannot trap the reader. (WKWebView has no such dialog.)
-- Popup address: a popup shows the real host of its current page as its title, so a page cannot dress up a popup as another site.
-- Crash loops: after a web content process crash the page reloads at most 2 times per URL per 60 seconds, then the error is reported through `onLoadError`. Android reloads the page that crashed, not `initialUrl`.
+- Dialog loops: a dialog asked within 1 second of the previous one's dismissal chains to it. After 3 in a chain, the rest of that navigation are cancelled without showing, and a cancelled one restarts the 1 second gap, so a slow reader never trips it and a loop always does. Only the reader's own navigation resets the chain. Nothing is silenced by site. Android answers `beforeunload` with "leave", so a page cannot trap the reader. (WKWebView has no such dialog.)
+- Popup address: a popup shows the real host of its current page as its title (the opener's host for `about:blank`, `srcdoc` and `blob:` pages), so a page cannot dress up a popup as another site.
+- Crash loops: after a web content process crash the page reloads at most 2 times per URL per 60 seconds, then the error is reported through `onLoadError` (only then, not on each crash). Android reloads the page that crashed, not `initialUrl`.
 - Pages that navigate the top window to a `data:` URL are stopped. Both platforms cancel it (iOS in `decidePolicyFor`, Android in `shouldOverrideUrlLoading`). `data:` in iframes, images and downloads is untouched.
-- iOS only: an `http://` main-frame navigation is tried as `https://` first. If that fails with a TLS or connection error, the `http://` page loads once, and the host is remembered as http-only for the session. Subresources and iframes are not touched. Android does not do this yet.
+- iOS only: an `http://` main-frame navigation is tried as `https://` first. If that fails with a TLS or connection error, the `http://` page loads once, and the host is remembered as http-only for the session. Subresources and iframes are not touched. It skips back, forward and reload, and after a TLS or connection failure, or an https-to-http redirect, that host falls back to `http://` for the session. Android does not do this yet.
 - Downloads and non-web schemes are never opened by the package. They go to `onExternalUrl`, with `userGesture` saying whether a tap caused them, so you can ignore ones a page started alone.
 
 Provided by the platform engines, not built here: phishing and malware warnings (iOS fraudulent-website warning, Android Safe Browsing), blocking of popups with no tap, third-party cookie rules, and blocking of cross-origin iframes that navigate the top page without a tap.

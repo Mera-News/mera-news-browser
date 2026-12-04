@@ -46,20 +46,23 @@ private const val SHIM = "(function(){if(window.__meraPost||!window.meraBridge)r
 
 private const val REPLY_TTL_MS = 60_000L
 private const val TAP_WINDOW_MS = 3_000L
-private const val DIALOG_CAP = 3
-private const val DIALOG_WINDOW_MS = 10_000L
+private const val DIALOG_CHAIN = 3
+private const val DIALOG_GAP_MS = 1_000L
 private const val CRASH_CAP = 2
 private const val CRASH_WINDOW_MS = 60_000L
 
-// Allows the first DIALOG_CAP dialogs in any DIALOG_WINDOW_MS; reset on every main-frame navigation.
+// Dialogs asked within DIALOG_GAP_MS of the last one's dismissal chain; after DIALOG_CHAIN the rest are cancelled unseen.
+// A slow reader cannot slip under a wall-clock window. Only the reader's own navigation resets it.
 private class DialogCap {
-  private val times = ArrayDeque<Long>()
-  fun reset() = times.clear()
+  private var chain = 0
+  private var end = 0L
+  fun reset() { chain = 0; end = 0L }
+  fun dismissed() { end = SystemClock.uptimeMillis() }
   fun allow(): Boolean {
     val now = SystemClock.uptimeMillis()
-    while (times.isNotEmpty() && now - times.first() > DIALOG_WINDOW_MS) times.removeFirst()
-    if (times.size >= DIALOG_CAP) return false
-    times.addLast(now)
+    if (now - end > DIALOG_GAP_MS) chain = 0
+    if (chain >= DIALOG_CHAIN) { end = now; return false }
+    chain++
     return true
   }
 }
@@ -278,7 +281,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
         }
         return false
       }
-      // A page that sends the top frame to a data: URL is a spoofing trick; Chromium already blocks renderer-initiated ones, this also covers popups.
+      // A page that sends the top frame to a data: URL is a spoofing trick: cancel every main-frame data: navigation, in the main view and in popups.
       if (scheme == "data" && request.isForMainFrame) return true
       if (scheme == "about" || scheme == "blob" || scheme == "data") return false
       // A frame that is not the top document never gets to launch another app.
@@ -327,11 +330,14 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       dialogCaps.remove(view)
       view.destroy()
       web = null
-      onLoadError(mapOf("url" to u, "code" to -1, "description" to "The page stopped working"))
       val now = SystemClock.uptimeMillis()
       val recent = crashes.getOrPut(u) { ArrayDeque() }
       while (recent.isNotEmpty() && now - recent.first() > CRASH_WINDOW_MS) recent.removeFirst()
-      if (recent.size >= CRASH_CAP) { crashedUrl = u.ifEmpty { url }; loadedUrl = url; return true } // the host shows the error
+      if (recent.size >= CRASH_CAP) {
+        crashedUrl = u.ifEmpty { url }; loadedUrl = url
+        onLoadError(mapOf("url" to u, "code" to -1, "description" to "The page stopped working")) // the host shows the error
+        return true
+      }
       recent.addLast(now)
       loadedUrl = null
       resumeUrl = u.ifEmpty { null }
@@ -350,24 +356,31 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun onCloseWindow(window: WebView) { onClose?.invoke() }
 
-    // Past the cap a dialog is answered as cancelled without showing; under it the default dialog shows.
-    override fun onJsAlert(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
-      if (cap.allow()) return false
-      result.cancel()
+    // Past the chain a dialog is answered as cancelled without showing; under it our own dialog shows,
+    // so its dismissal time is known.
+    private fun ask(url: String?, message: String?, result: android.webkit.JsResult, field: String? = null, cancelable: Boolean = true): Boolean {
+      val activity = appContext.currentActivity
+      if (activity == null || !cap.allow()) { result.cancel(); return true }
+      val input = field?.let { android.widget.EditText(activity).apply { setText(it) } }
+      var answered = false
+      val b = android.app.AlertDialog.Builder(activity).setTitle(hostOf(url)).setMessage(message)
+      input?.let { b.setView(it) }
+      b.setPositiveButton(android.R.string.ok) { _, _ ->
+        answered = true
+        if (input != null) (result as android.webkit.JsPromptResult).confirm(input.text.toString()) else result.confirm()
+      }
+      if (cancelable) b.setNegativeButton(android.R.string.cancel, null)
+      b.setOnDismissListener { cap.dismissed(); if (!answered) result.cancel() }
+      b.show()
       return true
     }
 
-    override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
-      if (cap.allow()) return false
-      result.cancel()
-      return true
-    }
+    override fun onJsAlert(view: WebView, url: String?, message: String?, result: android.webkit.JsResult) = ask(url, message, result, cancelable = false)
 
-    override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult): Boolean {
-      if (cap.allow()) return false
-      result.cancel()
-      return true
-    }
+    override fun onJsConfirm(view: WebView, url: String?, message: String?, result: android.webkit.JsResult) = ask(url, message, result)
+
+    override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult) =
+      ask(url, message, result, field = defaultValue ?: "")
 
     // Never trap the reader on a page.
     override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
