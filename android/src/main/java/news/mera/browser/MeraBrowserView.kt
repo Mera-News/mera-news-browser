@@ -60,7 +60,7 @@ private class DialogCap {
   fun dismissed() { end = SystemClock.uptimeMillis() }
   fun allow(): Boolean {
     val now = SystemClock.uptimeMillis()
-    if (now - end > DIALOG_GAP_MS) chain = 0
+    if (chain < DIALOG_CHAIN && now - end > DIALOG_GAP_MS) chain = 0
     if (chain >= DIALOG_CHAIN) { end = now; return false }
     chain++
     return true
@@ -125,6 +125,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       loadedUrl = target
       web?.loadUrl(resume)
     } else if (target != loadedUrl) {
+      crashedUrl = null
       loadedUrl = target
       // loadUrl skips shouldOverrideUrlLoading, so the same rules apply here.
       val uri = Uri.parse(target)
@@ -331,7 +332,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       view.destroy()
       web = null
       val now = SystemClock.uptimeMillis()
-      val recent = crashes.getOrPut(u) { ArrayDeque() }
+      val recent = crashes.getOrPut(Uri.parse(u).host ?: u) { ArrayDeque() }
       while (recent.isNotEmpty() && now - recent.first() > CRASH_WINDOW_MS) recent.removeFirst()
       if (recent.size >= CRASH_CAP) {
         crashedUrl = u.ifEmpty { url }; loadedUrl = url
@@ -349,7 +350,11 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
   private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
 
   // A URL with no host (about:blank, about:srcdoc) shows the opener's host, as Chrome shows the initiator.
-  private fun popupHost(popup: WebView, url: String?): String = hostOf(url).ifEmpty { hostOf(web?.url) }
+  private fun popupHost(popup: WebView, url: String?): String {
+    // A blob document belongs to the origin inside its URL, not to the opener.
+    if (url?.startsWith("blob:") == true) hostOf(url.substring(5)).takeIf { it.isNotEmpty() }?.let { return it }
+    return hostOf(url).ifEmpty { hostOf(web?.url) }
+  }
 
   private inner class Chrome(private val main: Boolean, private val cap: DialogCap) : WebChromeClient() {
     internal var onClose: (() -> Unit)? = null
@@ -363,7 +368,7 @@ class MeraBrowserView(context: Context, appContext: AppContext) : ExpoView(conte
       if (activity == null || !cap.allow()) { result.cancel(); return true }
       val input = field?.let { android.widget.EditText(activity).apply { setText(it) } }
       var answered = false
-      val b = android.app.AlertDialog.Builder(activity).setTitle(hostOf(url)).setMessage(message)
+      val b = android.app.AlertDialog.Builder(activity).setTitle(hostOf(url).ifEmpty { hostOf(web?.url) }).setMessage(message)
       input?.let { b.setView(it) }
       b.setPositiveButton(android.R.string.ok) { _, _ ->
         answered = true

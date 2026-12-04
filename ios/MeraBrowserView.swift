@@ -239,11 +239,11 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     let mainFrame = action.targetFrame?.isMainFrame ?? true
     let scheme = url.scheme?.lowercased() ?? ""
     if !Self.schemes.contains(scheme) {
-      if mainFrame { external(webView, url, "scheme", action.navigationType == .linkActivated) }
+      if mainFrame { external(webView, url, "scheme") }
       return decisionHandler(.cancel)
     }
     if mainFrame, let host = url.host, isHandoff(host) {
-      external(webView, url, "handoff", action.navigationType == .linkActivated)
+      external(webView, url, "handoff")
       return decisionHandler(.cancel)
     }
     // The reader's own tap or form starts a fresh page, so the dialog cap starts over; a page's own reload does not.
@@ -256,14 +256,14 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
       return decisionHandler(.cancel)
     }
     // https sent the reader back to http: the site wants http, so stop upgrading it.
-    if mainFrame, scheme == "http", webView === self.webView, let host = url.host?.lowercased(), upgrading[host] != nil {
+    if action.targetFrame?.isMainFrame == true, scheme == "http", webView === self.webView, let host = url.host?.lowercased(), upgrading[host] != nil {
       Self.httpHosts.insert(host)
       upgrading[host] = nil
       return decisionHandler(.allow)
     }
     // Only a top-level GET to a host that has not failed over https; frames and subresources are WebKit's business.
     // History and reload stay as they are, so Back can never be pushed forward again.
-    if mainFrame, scheme == "http", action.request.httpMethod == "GET", webView === self.webView,
+    if action.targetFrame?.isMainFrame == true, scheme == "http", action.request.httpMethod == "GET", webView === self.webView,
        ![.backForward, .reload].contains(action.navigationType),
        let host = url.host?.lowercased(), !Self.httpHosts.contains(host), upgrading[host] == nil,
        var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -281,9 +281,9 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     web.gestureRecognizers?.compactMap { $0 as? TouchStamp }.first ?? touch
   }
 
-  private func external(_ web: WKWebView, _ url: URL, _ reason: String, _ linkTap: Bool) {
+  private func external(_ web: WKWebView, _ url: URL, _ reason: String) {
     let tap = stamp(web).consume()
-    onExternalUrl(["url": url.absoluteString, "reason": reason, "userGesture": linkTap || tap])
+    onExternalUrl(["url": url.absoluteString, "reason": reason, "userGesture": tap])
   }
 
   private func resetDialogs() {
@@ -300,7 +300,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
     if !response.canShowMIMEType || disposition?.lowercased().hasPrefix("attachment") == true {
       if response.isForMainFrame, let url = response.response.url {
-        external(webView, url, "download", false)
+        external(webView, url, "download")
       }
       return decisionHandler(.cancel)
     }
@@ -335,12 +335,12 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     // At most two reloads per URL per minute, then the host gets a load error instead of a crash loop.
-    let key = (webView.url ?? loadedURL)?.absoluteString ?? ""
+    let key = (webView.url ?? loadedURL)?.host ?? "" // by host: a page that rewrites its own URL cannot dodge the cap
     let recent = (crashes[key] ?? []).filter { Date().timeIntervalSince($0) < 60 }
     crashes[key] = recent + [Date()]
     if recent.count < 2 { webView.reload(); return }
     if webView === self.webView {
-      onLoadError(["url": key, "code": 0, "description": "The page stopped responding."])
+      onLoadError(["url": (webView.url ?? loadedURL)?.absoluteString ?? "", "code": 0, "description": "The page stopped responding."])
     }
   }
 
@@ -398,7 +398,7 @@ public final class MeraBrowserView: ExpoView, WKNavigationDelegate, WKUIDelegate
                      actions: [(String, UIAlertAction.Style, (String?) -> Void)], cancelled: @escaping () -> Void) {
     // Dialogs asked within a second of the last one's dismissal chain; after 3 the rest finish as cancel unseen,
     // whoever asks. A slow reader cannot slip under a wall-clock window, and only the reader's own navigation resets it.
-    if Date().timeIntervalSince(dialogEnd) > 1 { dialogChain = 0 }
+    if dialogChain < 3, Date().timeIntervalSince(dialogEnd) > 1 { dialogChain = 0 }
     if dialogChain >= 3 {
       dialogEnd = Date()
       return cancelled()
