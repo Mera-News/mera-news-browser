@@ -113,7 +113,7 @@ interface TranslationOptions {
   resolveSource(page: PageInfo): Promise<string | null>;
   translate(texts: string[], source: string, target: string): Promise<(string | null)[]>;
 }
-interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' }
+interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' | 'wall' }
 ```
 
 ## Switching language
@@ -165,6 +165,8 @@ These are sketches. The package does not depend on either library.
 - `accept`: runs rules that click the site's own accept button. Rules that only hide a banner are dropped.
 
 `onConsent` reports each banner it handled once per page, with the banner vendor's name in `cmp`.
+
+Some sites answer a reject by sending the reader to a subscribe or sign-in page ("consent or pay"), whose own banner would be rejected again, in a loop. When the top page leaves its document within 2 s of a reject, the view stops handling banners for the rest of its life, returns to the page the reject was made on, and reports `result: 'wall'`. The banner is then left to the reader.
 
 Accepting cookies for a user can have legal consequences in your market. Check your own position before you ship `accept`.
 

@@ -49,9 +49,10 @@ function rulesFor(mode: Mode, frame: Frame) {
 }
 
 export function createConsentHost(opts: { mode: Mode; onConsent?: (e: ConsentEvent) => void }):
-  { handle(msg: unknown, frame: Frame): Promise<unknown | null> } {
+  { handle(msg: unknown, frame: Frame): Promise<unknown | null>; stop(): void } {
   const action = opts.mode === 'reject' ? 'optOut' : 'optIn';
   const seen = new Set<string>();
+  let stopped = false;
   const emit = (cmp: unknown, url: unknown, act: ConsentEvent['action'], result: ConsentEvent['result']) => {
     if (typeof cmp !== 'string') return;
     const key = `${act}|${cmp}|${url}`;
@@ -61,8 +62,12 @@ export function createConsentHost(opts: { mode: Mode; onConsent?: (e: ConsentEve
   };
 
   return {
+    /** No more banner handling in this view: a later page's autoconsent gets no config and does nothing. */
+    stop() {
+      stopped = true;
+    },
     async handle(msg, frame) {
-      if (!msg || typeof msg !== 'object') return null;
+      if (stopped || !msg || typeof msg !== 'object') return null;
       const m = msg as Record<string, unknown>;
       switch (m.type) {
         case 'init':

@@ -151,6 +151,11 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   frame's URL. Autoconsent runs with `isMainWorld: true` on both platforms, so it never asks the
   host to evaluate code. In accept mode, rules that hide a banner are dropped, so acceptance always
   goes through the site's own button.
+- `src/consent/wall.ts` watches for a "consent or pay" wall: a reject followed within 2 s by the top
+  page leaving that document (origin and path). The view then stops the consent host (later `init`
+  messages get no reply, so autoconsent stays idle), stops the load, `location.replace`s back to the
+  page and reports `result: 'wall'`. Once per view. A forged reject result can at most make a page
+  reload itself once with banner handling off.
 
 ## What a page can do with the channel
 

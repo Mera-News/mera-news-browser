@@ -15,5 +15,6 @@ export interface TranslationOptions {
   resolveSource(page: PageInfo): Promise<string | null>;             // null = do not translate
   translate(texts: string[], source: string, target: string): Promise<(string | null)[]>; // null = keep original
 }
-export interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' }
+/** 'wall': a reject sent the page away (a "consent or pay" banner); the view went back and stopped handling banners. */
+export interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' | 'wall' }
 export interface NativeMessage { channel: 'page' | 'consent'; data: string; origin: string; isMainFrame: boolean; replyId: string }

@@ -80,3 +80,9 @@ test('an iframe known only by its origin still gets url-pattern rules', async ()
   expect(JSON.stringify(r.rules.compact)).toContain('dropbox');
   expect(names.length).toBeGreaterThan(0);
 });
+
+test('a stopped host answers nothing, so autoconsent on a new page stays idle', async () => {
+  const host = createConsentHost({ mode: 'reject' });
+  host.stop();
+  expect(await host.handle({ type: 'init', url: main.url }, main)).toBeNull();
+});

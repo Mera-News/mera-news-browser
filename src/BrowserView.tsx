@@ -5,6 +5,7 @@ import { createBridge } from './bridge';
 import { CONSENT_SCRIPT, TRANSLATE_SCRIPT } from './injected/generated';
 import { buildDenyScript } from './deny-script';
 import { createConsentHost } from './consent/host';
+import { createConsentWallGuard } from './consent/wall';
 import { getNativeView, isBrowserAvailable } from './native';
 import { createPageTranslator } from './translate/page-translator';
 import type { ConsentEvent, Container, CookieMode, NativeMessage, Protections, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
@@ -41,8 +42,18 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
   const translator = useRef(
     props.translation ? createPageTranslator(() => p.current.translation!, (s) => p.current.onTranslationState?.(s)) : null,
   ).current;
+  const pageUrl = useRef(props.initialUrl);
+  const wall = useRef(createConsentWallGuard()).current;
   const consentHost = useRef(
-    props.consent !== 'off' ? createConsentHost({ mode: props.consent, onConsent: (e) => p.current.onConsent?.(e) }) : null,
+    props.consent !== 'off'
+      ? createConsentHost({
+          mode: props.consent,
+          onConsent: (e) => {
+            if (e.action === 'optOut' && e.result === 'done') wall.rejected(pageUrl.current, e.cmp);
+            p.current.onConsent?.(e);
+          },
+        })
+      : null,
   ).current;
 
   const setTranslationEnabled = (enabled: boolean) => {
@@ -119,7 +130,16 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     handoffHosts: props.handoffHosts ?? [],
     onMessage,
     onNavigation: (e: any) => {
-      top.current = originOf(e.nativeEvent.url);
+      const url: string = e.nativeEvent.url;
+      top.current = originOf(url);
+      const back = wall.navigated(url);
+      if (back) {
+        // Leave the banner to the reader on the page they opened, instead of rejecting into a loop.
+        consentHost?.stop();
+        native.current?.stopLoading();
+        native.current?.evaluateInPage(`location.replace(${JSON.stringify(back.url)})`);
+        p.current.onConsent?.({ action: 'optOut', cmp: back.cmp, result: 'wall' });
+      } else if (url) pageUrl.current = url;
       p.current.onNavigation?.(e.nativeEvent);
     },
     onExternalUrl: (e: any) => p.current.onExternalUrl?.(e.nativeEvent),
