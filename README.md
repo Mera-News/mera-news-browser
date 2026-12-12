@@ -130,7 +130,7 @@ If the target needs a download first, wait: pass the new `target` only once your
 
 You supply two functions.
 
-- `resolveSource(page)` returns the page's language code, or `null` to leave the page alone. `page.sample` is up to 2000 characters of visible text and `page.declaredLanguage` is the `lang` attribute. If the result is the same language as `target`, nothing is translated.
+- `resolveSource(page)` returns the page's language code, or `null` to leave the page alone. `page.sample` is up to 2000 characters of the visible text the page would translate and `page.declaredLanguage` is the `lang` attribute. If the result is the same language as `target`, nothing is translated.
 - `translate(texts, source, target)` returns one result per input, in the same order. Return `null` for a text to keep the original. It is called for one batch at a time, up to 40 texts of up to 2000 characters each. A thrown error puts the state at `error` and keeps the original text. Results are cached by text, so repeated strings are translated once.
 
 Apple Translation, through a native module you write or install that exposes it:
@@ -221,7 +221,7 @@ Opt-in: `globalPrivacyControl` sets `navigator.globalPrivacyControl`. The `Sec-G
 
 Sites cannot use your location, camera or microphone. A reading browser has no use for them, so every request is denied without a prompt, and the web APIs (`navigator.geolocation`, `navigator.permissions.query`, `getUserMedia`) answer as if the user had said no. This is on by default and is turned off with `protections.permissions: false`, which removes the permission parts of the deny script and leaves the engine default.
 
-The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
+The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. It never includes anything the reader typed or can edit: form fields (`input`, `textarea`, `select`, `option`, `datalist`, `output`), editable elements (`contenteditable` and their children, including ones that become editable later), `textbox`, `combobox`, `searchbox` and `spinbutton` roles, `translate="no"` and `.notranslate` blocks, code, and attribute values such as `placeholder`, `alt` or `title`. The language-detection `sample` follows the same rules. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
 
 ## Example app
 

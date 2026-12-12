@@ -3,7 +3,10 @@
 export {}; // a module, so its names stay out of the global scope
 declare const __meraPost: (channel: 'page', data: unknown) => Promise<any>;
 
-const SKIP = 'script,style,noscript,code,pre,svg,math,textarea,input,select,option,[contenteditable],[translate=no],.notranslate,[aria-hidden=true]';
+// Never translated or sent: code, form fields and anything the reader can type into.
+const SKIP = 'script,style,noscript,template,code,pre,svg,math,textarea,input,select,option,datalist,output,' +
+  '[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],' +
+  '[translate=no],.notranslate,[aria-hidden=true]';
 const PAYMENT = 'input[type=password],input[autocomplete^=cc-],input[autocomplete*=card i],input[autocomplete*=payment i],input[name*=card i],input[name*=payment i]';
 const MAX_BATCH = 40, MAX_CHARS = 2000, MAX_NODES = 5000, DEBOUNCE_MS = 300;
 
@@ -26,8 +29,12 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 const active = () => approved && enabled;
 
+function skipped(el: Element): boolean {
+  return el.matches(SKIP) || (el as HTMLElement).isContentEditable === true;
+}
+
 function blocked(el: Element): boolean {
-  if (el.matches(SKIP)) return true;
+  if (skipped(el)) return true;
   if (el.tagName === 'FORM' && el.querySelector(PAYMENT)) return true;
   const s = getComputedStyle(el);
   return s.display === 'none' || s.visibility === 'hidden';
@@ -56,16 +63,26 @@ function register(node: Text): void {
   pending.add(id);
 }
 
-function collect(root: Node): void {
+function* textNodes(root: Node): Generator<Text> {
   for (let p = root.nodeType === 1 ? (root as Element) : root.parentElement; p; p = p.parentElement) {
     if (blocked(p)) return;
   }
-  if (root.nodeType === 3) return register(root as Text);
+  if (root.nodeType === 3) return yield root as Text;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (n) =>
       n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : blocked(n as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP,
   });
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeType === 3) register(n as Text);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeType === 3) yield n as Text;
+}
+
+function collect(root: Node): void {
+  for (const t of textNodes(root)) register(t);
+}
+
+// A node collected earlier may sit in an element that became editable since (focus, a rich editor).
+function editableNow(node: Text): boolean {
+  for (let p = node.parentElement; p; p = p.parentElement) if (skipped(p)) return true;
+  return false;
 }
 
 function restore(): void {
@@ -85,8 +102,9 @@ async function pump(): Promise<void> {
       const vb = visible.has(entries.get(b)!.node.parentElement!) ? 0 : 1;
       return va - vb || a - b;
     })
-    .slice(0, MAX_BATCH);
-  if (!ids.length) return;
+    .slice(0, MAX_BATCH)
+    .filter((id) => !editableNow(entries.get(id)!.node) || pending.delete(id) === false);
+  if (!ids.length) return void (pending.size && pump());
   inflight = true;
   const sent = docId;
   ids.forEach((id) => pending.delete(id));
@@ -171,7 +189,9 @@ function newDoc(): void {
     mo ??= new MutationObserver(onMutations);
     mo.observe(body, { childList: true, subtree: true, characterData: true });
   }
-  const sample = (body?.innerText ?? body?.textContent ?? '').slice(0, MAX_CHARS);
+  let sample = '';
+  if (body) for (const t of textNodes(body)) if (t.data.trim() && (sample += t.data.trim() + ' ').length >= MAX_CHARS) break;
+  sample = sample.trim().slice(0, MAX_CHARS);
   const lang = document.documentElement.lang || document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || null;
   __meraPost('page', { type: 'page', docId: mine, url, lang, sample })
     .then((reply) => {

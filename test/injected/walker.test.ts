@@ -224,3 +224,38 @@ test('reload restores the originals and asks the host again with a new document'
   expect(pages[1].docId).not.toBe(first);
   expect(document.querySelector('p')!.textContent).toBe('ollah');
 });
+
+test('never sends typed or editable text, fields or translate=no blocks, in batches or the sample', async () => {
+  await load(`<p>erster absatz</p>
+    <textarea>mein entwurf</textarea><input value="meine eingabe"><input type="email" value="a@b.de"><input type="password" value="geheim">
+    <div contenteditable="true"><p>getippter text</p><span>noch mehr</span></div><div contenteditable="plaintext-only">roh getippt</div>
+    <div role="searchbox">suche hier</div><div role="textbox">feld text</div><div role="combobox">auswahl</div><div role="spinbutton">zahl</div>
+    <output>ergebnis</output><datalist><option>vorschlag</option></datalist><template><p>vorlage</p></template>
+    <div translate="no"><p>nicht uebersetzen</p></div><p class="notranslate">auch nicht</p>
+    <div contenteditable="false"><p>zweiter absatz</p></div>`);
+  document.querySelector('textarea')!.value = 'neu getippt';
+  const sent = batches().flatMap((b) => b.items.map((i: Msg) => i.text));
+  expect(sent).toEqual(['erster absatz', 'zweiter absatz']);
+  expect(posts[0].sample).toBe('erster absatz zweiter absatz');
+});
+
+test('a node that turns editable before it is sent is skipped from then on', async () => {
+  let hold: ((v: any) => void) | undefined;
+  await load('<p>eins</p>', { reply: (m) => m.type === 'page' ? { translate: true } : new Promise((r) => { hold = () => r(upper(m)); }) });
+  const div = document.createElement('div');
+  div.innerHTML = '<p>zwei</p>';
+  document.body.append(div);
+  await flush();
+  jest.advanceTimersByTime(300);
+  div.setAttribute('contenteditable', ''); // focus made it an editor while the first batch was out
+  hold!(null);
+  await flush();
+  hold?.(null);
+  await flush();
+  expect(batches().flatMap((b) => b.items.map((i: Msg) => i.text))).toEqual(['eins']);
+  div.querySelector('p')!.textContent = 'zwei und getippt';
+  await flush();
+  jest.advanceTimersByTime(300);
+  await flush();
+  expect(batches()).toHaveLength(1);
+});
