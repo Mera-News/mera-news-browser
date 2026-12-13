@@ -63,16 +63,35 @@ function register(node: Text): void {
   pending.add(id);
 }
 
+// The parent element, crossing out of an open shadow root to its host.
+function up(n: Node): Element | null {
+  return n.parentElement ?? (n.parentNode?.nodeType === 11 ? (n.parentNode as ShadowRoot).host ?? null : null);
+}
+
+// Banners and widgets draw into open shadow roots, which a TreeWalker and a body observer never enter.
+function watch(root: ShadowRoot): void {
+  mo?.observe(root, { childList: true, subtree: true, characterData: true });
+}
+
+function* inside(root: Node): Generator<Text> {
+  const shadow = root.nodeType === 1 ? (root as Element).shadowRoot : null;
+  if (shadow) { watch(shadow); yield* inside(shadow); }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.nodeType === 3 || !blocked(n as Element) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+  });
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === 3) yield n as Text;
+    else if ((n as Element).shadowRoot) { watch((n as Element).shadowRoot!); yield* inside((n as Element).shadowRoot!); }
+  }
+}
+
 function* textNodes(root: Node): Generator<Text> {
-  for (let p = root.nodeType === 1 ? (root as Element) : root.parentElement; p; p = p.parentElement) {
+  const start = root.nodeType === 1 ? (root as Element) : root.nodeType === 11 ? (root as ShadowRoot).host ?? null : up(root);
+  for (let p = start; p; p = up(p)) {
     if (blocked(p)) return;
   }
   if (root.nodeType === 3) return yield root as Text;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) =>
-      n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : blocked(n as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP,
-  });
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeType === 3) yield n as Text;
+  yield* inside(root);
 }
 
 function collect(root: Node): void {
@@ -81,7 +100,7 @@ function collect(root: Node): void {
 
 // A node collected earlier may sit in an element that became editable since (focus, a rich editor).
 function editableNow(node: Text): boolean {
-  for (let p = node.parentElement; p; p = p.parentElement) if (skipped(p)) return true;
+  for (let p = up(node); p; p = up(p)) if (skipped(p)) return true;
   return false;
 }
 

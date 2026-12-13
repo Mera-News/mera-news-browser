@@ -20,7 +20,25 @@ test('resolves the source, then translates a batch', async () => {
   expect(s.resolveSource).toHaveBeenCalledWith({ url: 'https://a.de/', declaredLanguage: 'de', sample: 'hallo', sourceHint: undefined });
   expect(await s.batch(['a', 'b'])).toEqual({ items: [{ id: 0, text: 'A' }, { id: 1, text: 'B' }] });
   expect(s.translate).toHaveBeenCalledWith(['a', 'b'], 'de', 'en');
-  expect(s.states).toEqual(['detecting', 'translating', 'done']);
+  expect(s.states).toEqual(['detecting', 'detecting', 'translating', 'done']);
+});
+
+test('an approved page that never sends a batch is not left translating', async () => {
+  const s = setup();
+  expect(await s.page()).toEqual({ translate: true });
+  expect(s.states).not.toContain('translating');
+  expect(s.events.at(-1)).toEqual({ state: 'detecting', source: 'de', target: 'en' });
+  s.t.setEnabled(false);
+  s.t.setEnabled(true);
+  expect(s.states.at(-1)).toBe('detecting');
+});
+
+test('only the first batch of a page says translating', async () => {
+  const s = setup();
+  await s.page();
+  await s.batch(['a']);
+  await s.batch(['b']);
+  expect(s.states).toEqual(['detecting', 'detecting', 'translating', 'done', 'done']);
 });
 
 test('null source and same base language skip', async () => {
@@ -129,7 +147,7 @@ test('disable then enable reuses the cache', async () => {
   await s.batch(['a']);
   s.t.setEnabled(false);
   s.t.setEnabled(true);
-  expect(s.events.at(-1)).toMatchObject({ state: 'translating', source: 'de', target: 'en' });
+  expect(s.events.at(-1)).toMatchObject({ state: 'done', source: 'de', target: 'en' });
   await s.batch(['a']);
   expect(s.translate).toHaveBeenCalledTimes(1);
 });

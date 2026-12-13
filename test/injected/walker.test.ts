@@ -259,3 +259,46 @@ test('a node that turns editable before it is sent is skipped from then on', asy
   await flush();
   expect(batches()).toHaveLength(1);
 });
+
+test('translates text a banner draws inside an open shadow root after load', async () => {
+  await load('<div class="loader"></div>');
+  const host = document.createElement('div');
+  host.id = 'bcdfghjklmnpqrst';
+  document.body.append(host);
+  const root = host.attachShadow({ mode: 'open' });
+  await flush();
+  jest.advanceTimersByTime(300);
+  await flush();
+  // the banner renders into its root later, as a framework does after fetching its config
+  root.innerHTML = '<div id="pg-modal"><h2>Jouw privacy</h2><button>Akkoord</button></div>';
+  await flush();
+  jest.advanceTimersByTime(300);
+  await flush();
+  expect(batches().flatMap((b) => b.items.map((i: Msg) => i.text))).toEqual(['Jouw privacy', 'Akkoord']);
+  expect(root.querySelector('h2')!.textContent).toBe('JOUW PRIVACY');
+});
+
+test('a shadow root keeps every exclusion and its text joins the sample', async () => {
+  document.body.innerHTML = '';
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `<p>im schatten</p><input value="meine eingabe"><textarea>entwurf</textarea>
+    <div contenteditable="true">getippt</div><div role="textbox">feld</div><div translate="no">nicht</div>
+    <div aria-hidden="true">versteckt</div><form><input type="password"><span>pw text</span></form>
+    <div><span>tief</span></div>`;
+  const outer = document.createElement('div');
+  outer.attachShadow({ mode: 'open' }).innerHTML = '<div translate="no"><span id="inner"></span></div>';
+  const nested = (outer.shadowRoot!.getElementById('inner') as HTMLElement).attachShadow({ mode: 'open' });
+  nested.innerHTML = '<p>unter nein</p>';
+  await load('<p>draussen</p>');
+  document.body.append(host, outer);
+  await flush();
+  jest.advanceTimersByTime(300);
+  await flush();
+  const sent = batches().flatMap((b) => b.items.map((i: Msg) => i.text));
+  expect(sent).toEqual(['draussen', 'im schatten', 'tief']);
+  // a root present when the page message goes out is sampled too
+  window.dispatchEvent(new Event('popstate'));
+  await flush();
+  expect(posts.filter((p) => p.type === 'page').at(-1).sample).toBe('draussen im schatten tief');
+});

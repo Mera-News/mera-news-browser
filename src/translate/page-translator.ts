@@ -11,12 +11,13 @@ export function createPageTranslator(
   const cache = new Map<string, string>(); // insertion order doubles as LRU order
   let enabled = getOptions().enabled;
   // source: the page's resolved language (also when skipped); target: what this document is translated into.
-  let doc: { id: string; source: string | null; target: string; translating: boolean } | null = null;
+  // translating: the host agreed to translate this document; begun: its first batch arrived.
+  let doc: { id: string; source: string | null; target: string; translating: boolean; begun: boolean } | null = null;
   const emit = (state: TranslationState) => onState({ state, source: doc?.source ?? undefined, target: doc?.target ?? getOptions().target });
 
   async function page(d: any) {
     const o = getOptions();
-    doc = { id: d.docId, source: null, target: o.target, translating: false };
+    doc = { id: d.docId, source: null, target: o.target, translating: false, begun: false };
     if (!enabled) { emit('off'); return { translate: false }; }
     emit('detecting');
     try {
@@ -25,7 +26,8 @@ export function createPageTranslator(
       if (source) doc.source = source;
       if (!source || base(source) === base(o.target)) { emit('skipped'); return { translate: false }; }
       doc.translating = true;
-      emit('translating');
+      // 'translating' waits for the first batch: a page whose walker finds no text sends none.
+      emit('detecting');
       return { translate: true };
     } catch {
       if (doc?.id === d.docId) emit('error');
@@ -38,6 +40,10 @@ export function createPageTranslator(
     const cur = doc;
     // a target changed since this document was set up: its results belong to the old target
     if (!enabled || !cur || cur.id !== d.docId || !cur.translating || cur.target !== o.target) return null;
+    if (!cur.begun) {
+      cur.begun = true;
+      emit('translating');
+    }
     const source = cur.source!;
     const key = (t: string) => `${source}|${cur.target}|${t}`;
     const out = new Map<number, string | null>();
@@ -75,11 +81,11 @@ export function createPageTranslator(
     setEnabled(on: boolean) {
       enabled = on;
       // The walker re-sends 'page' after being enabled, which resolves the source.
-      emit(!on ? 'off' : doc?.translating ? 'translating' : 'detecting');
+      emit(!on ? 'off' : doc?.begun ? 'done' : 'detecting');
     },
     // The host changed the target: the next 'page' message starts a document for it, so results for the old one are dropped.
     retarget() {
-      doc = doc && { ...doc, id: '', translating: false, source: null, target: getOptions().target };
+      doc = doc && { ...doc, id: '', translating: false, begun: false, source: null, target: getOptions().target };
       emit(enabled ? 'detecting' : 'off');
     },
   };
