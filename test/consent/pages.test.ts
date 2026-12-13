@@ -50,3 +50,43 @@ describe.each(cases)('%s', (fixture, cmp, buttons) => {
     expect(events).toEqual([{ action, cmp, result: 'done' }]);
   });
 });
+
+// DPG Media's privacy gate draws its banner in the open shadow root of a body div whose id is 16 random consonants on every load.
+describe('dpgmedia.html', () => {
+  async function gate(mode: 'reject' | 'accept') {
+    document.body.innerHTML = readFileSync(join(__dirname, '../fixtures/consent/dpgmedia.html'), 'utf8').replace(/^[\s\S]*<body>|<\/body>[\s\S]*$/g, '');
+    const host = document.createElement('div');
+    host.id = Array.from({ length: 16 }, () => 'bcdfghjklmnpqrstvwxyz'[Math.floor(Math.random() * 21)]).join('');
+    document.body.append(host);
+    const root = host.attachShadow({ mode: 'open' });
+    const clicked: string[] = [];
+    const show = (layer: string) => {
+      root.replaceChildren((document.getElementById(layer) as HTMLTemplateElement).content.cloneNode(true));
+      root.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+        clicked.push(b.id);
+        if (b.id === 'pg-configure-btn') setTimeout(() => show('pg-second-layer'), 50);
+        else host.remove();
+      }));
+    };
+    show('pg-first-layer');
+    const events: ConsentEvent[] = [];
+    const consent = createConsentHost({ mode, onConsent: (e) => events.push(e) });
+    (globalThis as any).__meraPost = (_c: string, data: unknown) => consent.handle(data, { url: 'https://myprivacy.dpgmedia.nl/consent?siteKey=k', isMainFrame: true });
+    jest.isolateModules(() => { require('../../src/injected/consent-glue'); });
+    const t = Date.now();
+    while (!events.length && Date.now() - t < 20000) await new Promise((r) => setTimeout(r, 100));
+    return { clicked, events };
+  }
+
+  test('reject mode opens the settings and rejects all', async () => {
+    const { clicked, events } = await gate('reject');
+    expect(clicked).toEqual(['pg-configure-btn', 'pg-reject-btn']);
+    expect(events).toEqual([{ action: 'optOut', cmp: 'dpgmedia-nl', result: 'done' }]);
+  });
+
+  test('accept mode clicks Akkoord', async () => {
+    const { clicked, events } = await gate('accept');
+    expect(clicked).toEqual(['pg-accept-btn']);
+    expect(events).toEqual([{ action: 'optIn', cmp: 'dpgmedia-nl', result: 'done' }]);
+  });
+});

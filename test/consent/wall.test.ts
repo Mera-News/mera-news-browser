@@ -43,3 +43,14 @@ test('a navigation with no reject before it never trips', () => {
   const g = createConsentWallGuard();
   expect(g.navigated('https://news.example.com/login/')).toBeNull();
 });
+
+test('a consent page on another site sending the reader back to the site after a reject is not a wall', () => {
+  const c = clock();
+  const g = createConsentWallGuard({ now: c.now });
+  g.rejected('https://myprivacy.dpgmedia.nl/consent?siteKey=k&callbackUrl=https%3A%2F%2Fwww.bndestem.nl%2F', 'dpgmedia-nl');
+  c.tick(500);
+  expect(g.navigated('https://www.bndestem.nl/privacy-gate/accept-tcf2?redirectUri=%2F')).toBeNull();
+  // a later same-site wall in the same view is still caught
+  g.rejected(article, 'didomi');
+  expect(g.navigated('https://news.example.com/acceder/')).toEqual({ url: article, cmp: 'didomi' });
+});

@@ -34,8 +34,26 @@ const clicks = (steps: AutoConsentRuleStep[] = []): boolean =>
 const hides = (steps: AutoConsentRuleStep[] = []): boolean =>
   steps.some((s) => s.hide || hides(s.then) || hides(s.else) || hides(s.any));
 
+// DPG Media's privacy gate draws into the shadow root of a body div whose id is 16 random consonants on
+// every load; the bundled rule still looks for the old fixed id. Replaces it until upstream catches up.
+const DPG_HOST = "xpath//html/body/div[string-length(@id)=16 and translate(@id,'bcdfghjklmnpqrstvwxyz','')='']";
+const DPG: AutoConsentCMPRule = {
+  name: 'dpgmedia-nl',
+  detectCmp: [{ exists: [DPG_HOST, '#pg-modal'] }],
+  detectPopup: [{ visible: [DPG_HOST, '#pg-modal'] }],
+  optIn: [{ waitForThenClick: [DPG_HOST, '#pg-accept-btn'] }],
+  optOut: [
+    {
+      if: { visible: [DPG_HOST, '#pg-reject-btn'] },
+      then: [{ click: [DPG_HOST, '#pg-reject-btn'] }],
+      else: [{ waitForThenClick: [DPG_HOST, '#pg-configure-btn'] }, { waitForThenClick: [DPG_HOST, '#pg-reject-btn'] }],
+    },
+  ],
+};
+
 function fullRulesFor({ url, isMainFrame }: Frame): AutoConsentCMPRule[] {
   return (fullRules as { autoconsent: AutoConsentCMPRule[] }).autoconsent.filter((r) => {
+    if (r.name === DPG.name) return false;
     if (r.cosmetic || hides(r.optIn) || !clicks(r.optIn)) return false;
     if (isMainFrame ? r.runContext?.main === false : r.runContext?.frame !== true) return false;
     return !r.runContext?.urlPattern || url.match(r.runContext.urlPattern) !== null;
@@ -43,9 +61,11 @@ function fullRulesFor({ url, isMainFrame }: Frame): AutoConsentCMPRule[] {
 }
 
 function rulesFor(mode: Mode, frame: Frame) {
-  if (mode === 'accept') return { autoconsent: fullRulesFor(frame) };
+  const own = frame.isMainFrame ? [DPG] : [];
+  if (mode === 'accept') return { autoconsent: [...own, ...fullRulesFor(frame)] };
   const compact = filterCompactRules(compactRules as unknown as IndexedCMPRuleset, { url: frame.url, mainFrame: frame.isMainFrame });
-  return { autoconsent: [], compact: { ...compact, r: compact.r.filter((r) => r[2] !== 1) } }; // r[2] === 1: cosmetic
+  // r[2] === 1: cosmetic; r[1]: the rule's name
+  return { autoconsent: own, compact: { ...compact, r: compact.r.filter((r) => r[2] !== 1 && r[1] !== DPG.name) } };
 }
 
 export function createConsentHost(opts: { mode: Mode; onConsent?: (e: ConsentEvent) => void }):
