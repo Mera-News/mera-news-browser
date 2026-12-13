@@ -6,7 +6,7 @@ declare const __meraPost: (channel: 'page', data: unknown) => Promise<any>;
 // Never translated or sent: code, form fields and anything the reader can type into.
 const SKIP = 'script,style,noscript,template,code,pre,svg,math,textarea,input,select,option,datalist,output,' +
   '[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],' +
-  '[translate=no],.notranslate,[aria-hidden=true]';
+  '[translate=no],.notranslate';
 const PAYMENT = 'input[type=password],input[autocomplete^=cc-],input[autocomplete*=card i],input[autocomplete*=payment i],input[name*=card i],input[name*=payment i]';
 const MAX_BATCH = 40, MAX_CHARS = 2000, MAX_NODES = 5000, DEBOUNCE_MS = 300;
 
@@ -138,10 +138,11 @@ function classify(): void {
 }
 
 // A link that reads as a headline: one sentence of text in a heading, list item or teaser, not in navigation.
-function headlineLink(el: Element): boolean {
+// The text node's own text is measured, not the link's: a teaser link also holds labels and a screen-reader copy.
+function headlineLink(el: Element, text: string): boolean {
   const a = el.closest('a[href]');
   if (!a || a.closest('nav,header,footer,[role=navigation],[role=menu],[role=menubar]')) return false;
-  const t = norm(a.textContent);
+  const t = norm(text);
   if (t.length < 25 || t.length > 200) return false;
   if (t.split(' ').length < 4 && /\s/.test(t)) return false;
   return !!a.closest('h1,h2,h3,h4,li,article,[class*=teaser],[class*=card],[class*=story]');
@@ -158,14 +159,23 @@ function roleOf(node: Text): Role {
     return 'article';
   }
   // On an article page whose body is not found yet, links are probably related stories: they stay 'other'.
-  if (!art.root && !art.signal && headlineLink(el)) return 'headline';
+  if (!art.root && !art.signal && headlineLink(el, node.data)) return 'headline';
   return 'other';
+}
+
+// aria-hidden hides from screen readers, not from the eye: news sites draw visible titles in
+// aria-hidden wrappers beside a screen-reader copy. Only a single word there is skipped, as an icon
+// font's ligature ("play_arrow") would stop drawing its glyph if translated.
+function iconLike(node: Text, core: string): boolean {
+  if (/\s/.test(core)) return false;
+  for (let p = up(node); p; p = up(p)) if (p.getAttribute('aria-hidden') === 'true') return true;
+  return false;
 }
 
 function register(node: Text): void {
   const data = node.data;
   const core = data.trim();
-  if (!core || core.length > MAX_CHARS || !/\p{L}/u.test(core)) return;
+  if (!core || core.length > MAX_CHARS || !/\p{L}/u.test(core) || iconLike(node, core)) return;
   const i = data.indexOf(core);
   const entry: Entry = { node, orig: data, core, lead: data.slice(0, i), trail: data.slice(i + core.length), role: roleOf(node) };
   let id = byNode.get(node);
@@ -380,7 +390,10 @@ function newDoc(): void {
     mo.observe(body, { childList: true, subtree: true, characterData: true });
   }
   let sample = '';
-  if (body) for (const t of textNodes(body)) if (t.data.trim() && (sample += t.data.trim() + ' ').length >= MAX_CHARS) break;
+  if (body) for (const t of textNodes(body)) {
+    const c = t.data.trim();
+    if (c && !iconLike(t, c) && (sample += c + ' ').length >= MAX_CHARS) break;
+  }
   sample = sample.trim().slice(0, MAX_CHARS);
   const lang = document.documentElement.lang || document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || null;
   __meraPost('page', { type: 'page', docId: mine, url, lang, sample })

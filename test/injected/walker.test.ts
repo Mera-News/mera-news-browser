@@ -52,12 +52,18 @@ test('sends the page message with language and sample, then translates preservin
   expect(document.querySelector('p')!.textContent).toBe(' HALLO WELT ');
 });
 
+test('aria-hidden text that reads as words is translated; a single word there (an icon ligature) is not', async () => {
+  await load('<a href="/x"><span class="sr-only">Titel kurz</span><div aria-hidden="true"><i>chevron_right</i><b>Titel kurz</b></div></a>');
+  expect(batches()[0].items.map((i: Msg) => i.text)).toEqual(['Titel kurz', 'Titel kurz']);
+  expect(posts[0].sample).not.toContain('chevron_right');
+});
+
 test('skips the listed elements, hidden ones and payment forms', async () => {
   await load(`<p>ok text</p><script>var a='script text'</script><style>.a{}</style><noscript>noscript text</noscript>
     <code>code text</code><pre>pre text</pre><svg><text>svg text</text></svg><math>math text</math>
     <textarea>textarea text</textarea><select><option>option text</option></select>
     <div contenteditable>editable text</div><div translate="no">no text</div><div class="notranslate">cls text</div>
-    <div aria-hidden="true">aria text</div><div style="display:none">hidden text</div><div style="visibility:hidden">invis text</div>
+    <div aria-hidden="true">expand_more</div><div style="display:none">hidden text</div><div style="visibility:hidden">invis text</div>
     <form><input type="password"><span>pw text</span></form><form><input autocomplete="cc-number"><span>cc text</span></form>
     <form><input name="cardnumber"><span>card text</span></form><span>12 - 3</span><span>   </span>`);
   expect(batches()[0].items.map((i: Msg) => i.text)).toEqual(['ok text']);

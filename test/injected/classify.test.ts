@@ -105,6 +105,38 @@ test('DPG-like home page: no article, teaser links are headlines, menus and shor
   expect(r['Privacy en cookies bij onze nieuwssites en apps']).toBe('other');
 });
 
+test('DPG teaser tiles: the visible title sits in an aria-hidden wrapper inside a long link; it is a headline', async () => {
+  const tile = (n: number, title: string) => `
+    <li class="tile"><div class="ankeiler ankeiler--picture">
+      <a class="ankeiler__link" href="/binnenland/x~a${n}/" role="link" data-category="teaser">
+        <span class="sr-only">premium artikel: ${title}</span>
+        <div class="ankeiler__thumb" aria-hidden="true"><span class="plus-label"><div class="premium__text">PREMIUM</div></span>
+          <span class="material-icons">play_arrow</span></div>
+        <div class="ankeiler__wrapper" aria-hidden="true"><div class="ankeiler__header">
+          <div class="ankeiler__title">${title}</div></div></div>
+      </a></div></li>`;
+  await load(`<header><nav><a href="/sport">Sport</a></nav></header>
+    <div class="sixpack"><ul class="tile-grid" role="presentation">
+      ${tile(1, 'Gemeente opent nieuwe fietsbrug over het kanaal na twee jaar bouwen')}
+      ${tile(2, 'Kijkers ontroerd door een eerbetoon aan een oud-presentator in de uitzending')}
+    </ul></div>`, { path: '/', head: '<meta property="og:type" content="website">' });
+  const r = roles();
+  expect(r['Gemeente opent nieuwe fietsbrug over het kanaal na twee jaar bouwen']).toBe('headline');
+  expect(r['Kijkers ontroerd door een eerbetoon aan een oud-presentator in de uitzending']).toBe('headline');
+  expect(document.querySelector('.ankeiler__title')!.textContent).toBe('GEMEENTE OPENT NIEUWE FIETSBRUG OVER HET KANAAL NA TWEE JAAR BOUWEN');
+  // An icon font's ligature in an aria-hidden block is a glyph, not text: never sent.
+  expect(sent().map((i: Msg) => i.text)).not.toContain('play_arrow');
+  expect(r['Sport']).toBe('other');
+});
+
+test('headlines go before other text that is off screen too', async () => {
+  const links = Array.from({ length: 45 }, (_, i) => `<a href="/m${i}">Menu ${i}</a>`).join('');
+  await load(`<div class="menu">${links}</div>
+    <section><h3><a href="/a">Brand in de haven is na een lange nacht onder controle</a></h3></section>`,
+    { path: '/', head: '<meta property="og:type" content="website">' });
+  expect(posts.find((p) => p.type === 'batch').items[0]).toMatchObject({ text: 'Brand in de haven is na een lange nacht onder controle', role: 'headline' });
+});
+
 test('Hindi article: JSON-LD in @graph, no <article>; the densest block is the body and og:title finds the title', async () => {
   const p = (s: string) => `<p>${s} सरकार ने आज संसद में नया विधेयक पेश किया जिससे किसानों को सीधा लाभ मिलेगा और फसल की कीमतें स्थिर रहेंगी।</p>`;
   await load(`
