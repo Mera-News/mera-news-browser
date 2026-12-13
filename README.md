@@ -83,7 +83,7 @@ Props are read when the view mounts. Changing `container`, `consent`, or whether
 | `onPopupBlocked` | `(e: { url }) => void` | A new window with no user gesture. |
 | `onLoadError` | `(e: { url, code, description }) => void` | |
 | `onConsent` | `(e: ConsentEvent) => void` | |
-| `onTranslationState` | `(e: TranslationStateEvent) => void` | `{ state, source?, target }`: `source` is the page's resolved language once known (also when `state` is `skipped`, for a page already in the target), `target` is the language the state applies to. |
+| `onTranslationState` | `(e: TranslationStateEvent) => void` | `{ state, source?, target }`: `source` is the page's resolved language once known (also when `state` is `skipped`, for a page already in the target), `target` is the language the state applies to. `translating` starts with the first batch, so a page with no text to translate stays at `detecting` (with its `source`). |
 
 A new window opened by a tap opens in a sheet with the same configuration, so sign-in and payment popups work.
 
@@ -166,11 +166,11 @@ These are sketches. The package does not depend on either library.
 
 `onConsent` reports each banner it handled once per page, with the banner vendor's name in `cmp`.
 
-Some sites answer a reject by sending the reader to a subscribe or sign-in page ("consent or pay"), whose own banner would be rejected again, in a loop. When the top page leaves its document within 2 s of a reject, the view stops handling banners for the rest of its life, returns to the page the reject was made on, and reports `result: 'wall'`. The banner is then left to the reader.
+Some sites answer a reject by sending the reader to a subscribe or sign-in page ("consent or pay"), whose own banner would be rejected again, in a loop. When the top page leaves its document for another page of the same site within 2 s of a reject, the view stops handling banners for the rest of its life, returns to the page the reject was made on, and reports `result: 'wall'`. The banner is then left to the reader. A consent page on its own domain that sends the reader back to the publisher after a reject (DPG Media's privacy gate) is not a wall.
 
 Accepting cookies for a user can have legal consequences in your market. Check your own position before you ship `accept`.
 
-Rules come from autoconsent. A banner that is not handled is a rule problem for that project.
+Rules come from autoconsent. A banner that is not handled is a rule problem for that project. Until a fix lands there, `src/consent/host.ts` carries its own replacement for a rule that went stale (DPG Media's privacy gate, which now uses a random host id).
 
 ## Containers
 
@@ -221,7 +221,7 @@ Opt-in: `globalPrivacyControl` sets `navigator.globalPrivacyControl`. The `Sec-G
 
 Sites cannot use your location, camera or microphone. A reading browser has no use for them, so every request is denied without a prompt, and the web APIs (`navigator.geolocation`, `navigator.permissions.query`, `getUserMedia`) answer as if the user had said no. This is on by default and is turned off with `protections.permissions: false`, which removes the permission parts of the deny script and leaves the engine default.
 
-The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. It never includes anything the reader typed or can edit: form fields (`input`, `textarea`, `select`, `option`, `datalist`, `output`), editable elements (`contenteditable` and their children, including ones that become editable later), `textbox`, `combobox`, `searchbox` and `spinbutton` roles, `translate="no"` and `.notranslate` blocks, code, and attribute values such as `placeholder`, `alt` or `title`. The language-detection `sample` follows the same rules. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
+The package itself sends nothing anywhere. The platform's own web view (WebKit on iOS, Chromium on Android) may check pages against its phishing and malware list, as it does in any browser; this package neither adds nor disables that check. Page text goes only to the `translate()` you supply. It never includes anything the reader typed or can edit: form fields (`input`, `textarea`, `select`, `option`, `datalist`, `output`), editable elements (`contenteditable` and their children, including ones that become editable later), `textbox`, `combobox`, `searchbox` and `spinbutton` roles, `translate="no"` and `.notranslate` blocks, code, and attribute values such as `placeholder`, `alt` or `title`. Text in open shadow roots follows the same rules; closed shadow roots are not read. The language-detection `sample` follows the same rules. Cookie rules are bundled with the package and run on the device. The package keeps no history and no logs.
 
 ## Example app
 

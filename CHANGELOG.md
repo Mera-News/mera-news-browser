@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Page translation reads text in open shadow roots, with the same skip rules as the rest of the page.
+- `onTranslationState` reports `translating` from the first batch, not from approval: a page with no text to translate no longer stays on `translating`. Re-enabling a page that was translated reports `done`.
+- DPG Media's privacy gate is handled again in both cookie modes (a local rule replaces the stale bundled one), and its redirect back to the publisher after a reject is no longer taken for a consent-or-pay wall.
 - A reject that sends the page away at once ("consent or pay" banners) no longer loops: the view goes back to the page, stops handling banners for the rest of its life and reports `onConsent` with the new `result: 'wall'`.
 
 - Safety defaults, on unless turned off with `protections`: location, camera and microphone are denied (native requests and the `geolocation`, `permissions.query` and `getUserMedia` page APIs); dialogs asked within 1 s of the previous one's dismissal chain, and after 3 the rest are cancelled unseen; popups show their real host; a crash reloads at most twice per minute per host; page-made top-level `data:` navigations are stopped; on iOS `http://` pages try `https://` first. Ads, ad measurement and tapped popups are not blocked.

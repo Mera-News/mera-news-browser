@@ -147,12 +147,18 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   decides the source language; then batches go to the host's `translate()` and the results back to
   the walker. Results for an old `docId` are ignored. A target change drops the document and the host calls
   `window.__meraTranslate.reload()`, which restores the originals and sends a new `page` message.
+  An approved page reports `detecting` with its source; `translating` waits for the first batch,
+  so a page whose walker finds no text never sticks on it.
+- The walker enters open shadow roots (banners and widgets draw there) and observes each one it
+  finds; the ancestor skip check climbs from a shadow root to its host.
 - `src/consent/host.ts` answers autoconsent's `init` with its config and the rules that match the
   frame's URL. Autoconsent runs with `isMainWorld: true` on both platforms, so it never asks the
   host to evaluate code. In accept mode, rules that hide a banner are dropped, so acceptance always
-  goes through the site's own button.
+  goes through the site's own button. A local rule replaces a stale bundled one of the same name
+  (`dpgmedia-nl`: the gate's shadow host now has a random 16-consonant id).
 - `src/consent/wall.ts` watches for a "consent or pay" wall: a reject followed within 2 s by the top
-  page leaving that document (origin and path). The view then stops the consent host (later `init`
+  page leaving that document (origin and path) for another page of the same site (`siteKeyOf`). A
+  cross-site move after a reject is a consent page sending the reader back to the publisher. The view then stops the consent host (later `init`
   messages get no reply, so autoconsent stays idle), stops the load, `location.replace`s back to the
   page and reports `result: 'wall'`. Once per view. A forged reject result can at most make a page
   reload itself once with banner handling off.
