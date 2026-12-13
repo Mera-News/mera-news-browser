@@ -10,12 +10,15 @@ const SKIP = 'script,style,noscript,template,code,pre,svg,math,textarea,input,se
 const PAYMENT = 'input[type=password],input[autocomplete^=cc-],input[autocomplete*=card i],input[autocomplete*=payment i],input[name*=card i],input[name*=payment i]';
 const MAX_BATCH = 40, MAX_CHARS = 2000, MAX_NODES = 5000, DEBOUNCE_MS = 300;
 
-interface Entry { node: Text; orig: string; core: string; lead: string; trail: string; out?: string }
+type Role = 'article' | 'headline' | 'other';
+// refine: the host showed a draft and wants a second pass for this node.
+interface Entry { node: Text; orig: string; core: string; lead: string; trail: string; role: Role; out?: string; refine?: boolean }
 
 let docId = '';
 let entries = new Map<number, Entry>();
 let byNode = new WeakMap<Text, number>();
 let pending = new Set<number>();
+let refineQ = new Set<number>();
 let visible = new Set<Element>();
 let nextId = 0;
 let approved = false; // the host agreed to translate this document
@@ -40,12 +43,131 @@ function blocked(el: Element): boolean {
   return s.display === 'none' || s.visibility === 'hidden';
 }
 
+// Which text is the article. Read-only queries on the live page, no layout: a wrong guess only
+// changes which engine the host picks, never what may be sent.
+const ART_TYPE = /Article$|BlogPosting$/;
+const NOT_BODY = 'aside,nav,footer,form,figure';
+const BODY_SKIP = 'aside,nav,footer,form,[role=complementary]';
+const ASIDE_CLASS = /related|share|newsletter|promo|teaser/i;
+const MIN_ARTICLE = 250, MIN_DENSE = 500, MIN_PARA = 80;
+let art: { signal: boolean; root: Element | null; title: Element | null } = { signal: false, root: null, title: null };
+
+const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
+
+function articleSignal(): boolean {
+  // The root path with no query is a home page; a query holding another address is a stop on the way (consent, sign-in).
+  if (location.pathname === '/' && !location.search) return false;
+  if ([...new URLSearchParams(location.search).values()].some((v) => /^https?:/i.test(v))) return false;
+  const types: unknown[] = [];
+  const read = (n: any): void => {
+    if (Array.isArray(n)) n.forEach(read);
+    else if (n && typeof n === 'object') { types.push(...[].concat(n['@type'] ?? [])); read(n['@graph']); }
+  };
+  for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try { read(JSON.parse(s.textContent ?? '')); } catch {}
+  }
+  if (types.some((t) => ART_TYPE.test(String(t)))) return true;
+  if (document.querySelector('[itemtype*="schema.org/"][itemtype$="Article"]')) return true;
+  return norm(document.querySelector('meta[property="og:type"]')?.getAttribute('content')).toLowerCase() === 'article';
+}
+
+function lifted(el: Element): boolean {
+  for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+    if (getComputedStyle(n).position === 'fixed') return true;
+    try { if (n.matches(':modal')) return true; } catch {}
+  }
+  return false;
+}
+
+// Paragraphs of the element, not counting asides, navigation, footers, forms and figures inside it.
+function paras(el: Element): HTMLElement[] {
+  return [...el.querySelectorAll('p')].filter((p) => {
+    const out = p.closest(NOT_BODY);
+    return !out || out === el || !el.contains(out);
+  }) as HTMLElement[];
+}
+const chars = (ps: HTMLElement[]) => ps.reduce((n, p) => n + norm(p.textContent).length, 0);
+const linkShare = (el: Element) => {
+  const all = norm(el.textContent).length;
+  return all ? [...el.querySelectorAll('a')].reduce((n, a) => n + norm(a.textContent).length, 0) / all : 1;
+};
+
+function densest(): Element | null {
+  const score = new Map<Element, number>();
+  for (const p of document.body.querySelectorAll('p')) {
+    if (p.closest(NOT_BODY)) continue;
+    const n = norm(p.textContent).length;
+    if (n < MIN_PARA || !p.parentElement) continue;
+    score.set(p.parentElement, (score.get(p.parentElement) ?? 0) + n);
+    const g = p.parentElement.parentElement;
+    if (g && g !== document.documentElement) score.set(g, (score.get(g) ?? 0) + n / 2);
+  }
+  let best: Element | null = null, top = 0;
+  for (const [el, n] of score) if (n > top) { best = el; top = n; }
+  return best;
+}
+
+function findRoot(signal: boolean): Element | null {
+  const articles = [...document.querySelectorAll('article')].sort((a, b) => chars(paras(b)) - chars(paras(a)));
+  const candidates = [...document.querySelectorAll('[itemprop="articleBody"]'), ...articles, densest()];
+  return candidates.find((el): el is Element => {
+    if (!el || el.closest('footer') || lifted(el)) return false;
+    const ps = paras(el);
+    const n = chars(ps);
+    // Without a page-level signal, only a block of prose counts (home pages also use <article> and <main>).
+    return signal ? n >= MIN_ARTICLE : n >= MIN_DENSE && ps.length >= 3 && linkShare(el) < 0.5;
+  }) ?? null;
+}
+
+function findTitle(root: Element | null): Element | null {
+  const ok = (h: Element) => norm(h.textContent) && !h.closest('header,nav') && !h.closest('a[href="/"]') && !h.querySelector('a[href="/"]');
+  const h1s = [...document.querySelectorAll('h1')].filter(ok);
+  if (root) {
+    return h1s.find((h) => root.contains(h))
+      ?? h1s.filter((h) => h.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING).pop() ?? null;
+  }
+  const og = norm(document.querySelector('meta[property="og:title"]')?.getAttribute('content'));
+  return (og && h1s.find((h) => og.startsWith(norm(h.textContent)))) || null;
+}
+
+function classify(): void {
+  if (!document.body) return;
+  const signal = articleSignal();
+  const root = findRoot(signal);
+  art = { signal, root, title: findTitle(root) };
+}
+
+// A link that reads as a headline: one sentence of text in a heading, list item or teaser, not in navigation.
+function headlineLink(el: Element): boolean {
+  const a = el.closest('a[href]');
+  if (!a || a.closest('nav,header,footer,[role=navigation],[role=menu],[role=menubar]')) return false;
+  const t = norm(a.textContent);
+  if (t.length < 25 || t.length > 200) return false;
+  if (t.split(' ').length < 4 && /\s/.test(t)) return false;
+  return !!a.closest('h1,h2,h3,h4,li,article,[class*=teaser],[class*=card],[class*=story]');
+}
+
+function roleOf(node: Text): Role {
+  const el = up(node);
+  if (!el) return 'other';
+  if (art.title?.contains(el)) return 'article';
+  if (art.root?.contains(el)) {
+    for (let p: Element | null = el; p && p !== art.root; p = p.parentElement) {
+      if (p.matches(BODY_SKIP) || ASIDE_CLASS.test(typeof p.className === 'string' ? p.className : '')) return 'other';
+    }
+    return 'article';
+  }
+  // On an article page whose body is not found yet, links are probably related stories: they stay 'other'.
+  if (!art.root && !art.signal && headlineLink(el)) return 'headline';
+  return 'other';
+}
+
 function register(node: Text): void {
   const data = node.data;
   const core = data.trim();
   if (!core || core.length > MAX_CHARS || !/\p{L}/u.test(core)) return;
   const i = data.indexOf(core);
-  const entry: Entry = { node, orig: data, core, lead: data.slice(0, i), trail: data.slice(i + core.length) };
+  const entry: Entry = { node, orig: data, core, lead: data.slice(0, i), trail: data.slice(i + core.length), role: roleOf(node) };
   let id = byNode.get(node);
   const prev = id === undefined ? undefined : entries.get(id);
   // A node still showing its original or our translation keeps its entry (re-collect, DOM move).
@@ -112,46 +234,92 @@ function reapply(): void {
   for (const e of entries.values()) if (e.out !== undefined && e.node.data === e.orig) e.node.data = e.out;
 }
 
-async function pump(): Promise<void> {
-  if (inflight || !active() || !ioReady) return;
-  const ids = [...pending]
-    .filter((id) => entries.get(id)!.node.isConnected || pending.delete(id) === false)
-    .sort((a, b) => {
-      const va = visible.has(entries.get(a)!.node.parentElement!) ? 0 : 1;
-      const vb = visible.has(entries.get(b)!.node.parentElement!) ? 0 : 1;
-      return va - vb || a - b;
-    })
+const onScreen = (id: number) => visible.has(entries.get(id)!.node.parentElement!);
+
+// Visible first, then the article and its headlines, then document order. Nodes gone or now editable drop out.
+function next(q: Set<number>): number[] {
+  const rank = (id: number) => (onScreen(id) ? 0 : 2) + (entries.get(id)!.role === 'other' ? 1 : 0);
+  return [...q]
+    .filter((id) => entries.get(id)!.node.isConnected || q.delete(id) === false)
+    .sort((a, b) => rank(a) - rank(b) || a - b)
     .slice(0, MAX_BATCH)
-    .filter((id) => !editableNow(entries.get(id)!.node) || pending.delete(id) === false);
-  if (!ids.length) return void (pending.size && pump());
+    .filter((id) => !editableNow(entries.get(id)!.node) || q.delete(id) === false);
+}
+
+const stillReduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Writes a result over the original or over the node's earlier result; a node the page changed is left alone.
+function write(id: number, text: string, fade: boolean): void {
+  const e = entries.get(id);
+  if (!e) return;
+  const prev = e.out;
+  e.out = e.lead + text + e.trail;
+  if (!active() || (e.node.data !== e.orig && e.node.data !== prev)) return;
+  e.node.data = e.out;
+  const el = e.node.parentElement as (HTMLElement & { animate?: Function }) | null;
+  if (fade && el && typeof el.animate === 'function' && onScreen(id) && !stillReduced()) {
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
+  }
+}
+
+async function send(type: 'batch' | 'refine', ids: number[], q: Set<number>): Promise<void> {
   inflight = true;
   const sent = docId;
-  ids.forEach((id) => pending.delete(id));
-  let items: { id: number; text: string | null }[] = [];
+  ids.forEach((id) => q.delete(id));
+  const items = ids.map((id) => ({ id, text: entries.get(id)!.core, role: entries.get(id)!.role }));
+  let got: { id: number; text: string | null; refine?: boolean }[] = [];
   try {
-    const reply = await __meraPost('page', { type: 'batch', docId: sent, items: ids.map((id) => ({ id, text: entries.get(id)!.core })) });
-    if (Array.isArray(reply?.items)) items = reply.items;
+    const msg = type === 'batch' ? { type, docId: sent, items } : { type, docId: sent, items, left: q.size };
+    const reply = await __meraPost('page', msg);
+    if (Array.isArray(reply?.items)) got = reply.items;
   } catch {
-    // keep the originals
+    // keep what the page shows
   }
   inflight = false;
   // A reply for an older document is dropped, but the new document's queue must still run.
-  if (sent === docId) {
-    for (const { id, text } of items) {
-      const e = entries.get(id);
-      if (!e || typeof text !== 'string' || !ids.includes(id)) continue;
-      e.out = e.lead + text + e.trail;
-      // Only write if the page has not changed the node meanwhile.
-      if (active() && e.node.data === e.orig) e.node.data = e.out;
+  if (sent !== docId) return;
+  for (const { id, text, refine } of got) {
+    if (typeof text !== 'string' || !ids.includes(id)) continue;
+    write(id, text, type === 'refine');
+    const e = entries.get(id);
+    if (type === 'batch' && e) {
+      e.refine = refine === true;
+      if (e.refine) refineQ.add(id);
     }
   }
+}
+
+async function pump(): Promise<void> {
+  if (inflight || !active() || !ioReady) return;
+  const ids = next(pending);
+  if (ids.length) await send('batch', ids, pending);
+  else if (pending.size) return void pump();
+  else if (refineQ.size) {
+    // Second passes wait until every node has its first one. An empty refine still goes, so the host hears the queue ended.
+    await send('refine', next(refineQ), refineQ);
+  } else return;
   void pump();
+}
+
+// The article was found after its nodes were sent: they go again under their new role, over what they show.
+function reclassify(): void {
+  if (art.root || !document.body) return;
+  classify();
+  if (!art.root) return;
+  for (const [id, e] of entries) {
+    const role = roleOf(e.node);
+    if (role === e.role) continue;
+    e.role = role;
+    refineQ.delete(id);
+    if (e.node.isConnected) pending.add(id);
+  }
 }
 
 function flush(): void {
   timer = undefined;
   const r = [...roots];
   roots = new Set();
+  reclassify();
   for (const n of r) if (n.isConnected) collect(n);
   void pump();
 }
@@ -173,6 +341,7 @@ function onMutations(records: MutationRecord[]): void {
 
 function start(): void {
   if (!active() || !document.body) return;
+  reclassify();
   collect(document.body);
   reapply();
   void pump();
@@ -188,6 +357,8 @@ function newDoc(): void {
   entries = new Map();
   byNode = new WeakMap();
   pending = new Set();
+  refineQ = new Set();
+  art = { signal: false, root: null, title: null };
   visible = new Set();
   nextId = 0;
   approved = false;
@@ -228,6 +399,12 @@ function urlChanged(): void {
 
 (window as any).__meraTranslate = {
   reload() { newDoc(); }, // restore the originals and ask the host again (target changed)
+  // Re-queue the nodes of these roles that have no translation (a model the host needed has landed).
+  retry(roles: unknown) {
+    if (!Array.isArray(roles)) return;
+    for (const [id, e] of entries) if (e.out === undefined && roles.includes(e.role) && e.node.isConnected) pending.add(id);
+    void pump();
+  },
   setEnabled(on: boolean) {
     enabled = on;
     if (!on) restore();

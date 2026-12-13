@@ -140,7 +140,8 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
 ## TypeScript layer
 
 - `src/bridge.ts` parses and validates every `onMessage` payload: known channel, current `docId`,
-  at most 40 items per batch, 2000 characters per item, 5000 nodes per document, a rate cap.
+  at most 40 items per batch or refine, 2000 characters per item, 5000 nodes per document, a known
+  `role`, a refine's `left` count, a rate cap.
   Anything else is dropped.
 - `src/translate/page-translator.ts` runs one document at a time (`docId`). The walker's first
   message describes the page (declared language, a text sample). The host's `resolveSource`
@@ -149,6 +150,27 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   `window.__meraTranslate.reload()`, which restores the originals and sends a new `page` message.
   An approved page reports `detecting` with its source; `translating` waits for the first batch,
   so a page whose walker finds no text never sticks on it.
+- Every text node carries a `role` (`article`, `headline`, `other`), decided in the walker from the
+  live page with no clone and no layout. The article root, in order: `[itemprop=articleBody]`, the
+  `<article>` with the most paragraph text, the parent that collects the most text from paragraphs
+  of 80+ characters. A root needs 250 characters of paragraphs when the page says it is an article
+  (JSON-LD or microdata `*Article`/`BlogPosting`, `og:type=article`, not the bare root path, no
+  address in the query); otherwise 500 characters in 3+ paragraphs with links under half the text.
+  Roots inside a footer or under a fixed or modal box never count. Inside the root, asides,
+  navigation, footers, forms and `related|share|newsletter|promo|teaser` classes are `other`. The
+  title is the h1 in the root, else the last h1 before it, else (no root) the h1 that starts
+  `og:title`; never one in `header`/`nav` or one linking to `/`. `headline` is a link of 25 to 200
+  characters in a heading, list item, `<article>` or teaser card, outside navigation, only on a page
+  with no article signal. While a signalled article has no root yet, the walker classifies again on
+  each mutation flush; once found, nodes whose role changed are sent again with their original text.
+  A new document (including a `pushState` route) starts classification afresh.
+- Second passes: a batch reply item may carry `refine: true` (the host returned a `{ draft }`). Once
+  the walker's primary queue is empty it sends `refine` messages (same item shape, plus `left`, the
+  queue size after this message); a refine with `left: 0`, possibly with no items, ends `refining`.
+  A refined result is written over the draft (a 120 ms Web Animations opacity fade on the parent
+  when on screen and Reduce Motion is off). `__meraTranslate.retry(roles)`, from
+  `retryUntranslated`, re-queues untranslated nodes of those roles. Cache keys are
+  `cacheTag|kind|role|source|target|text`, kind `f` (final), `d` (draft), `r` (refined; role-free).
 - The walker enters open shadow roots (banners and widgets draw there) and observes each one it
   finds; the ancestor skip check climbs from a shadow root to its host.
 - `src/consent/host.ts` answers autoconsent's `init` with its config and the rules that match the

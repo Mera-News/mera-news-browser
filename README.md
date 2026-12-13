@@ -87,7 +87,7 @@ Props are read when the view mounts. Changing `container`, `consent`, or whether
 
 A new window opened by a tap opens in a sheet with the same configuration, so sign-in and payment popups work.
 
-Ref methods (`BrowserViewHandle`): `goBack()`, `goForward()`, `reload()`, `stop()`, `setTranslationEnabled(enabled: boolean)`. Turning translation off restores the original text without a reload.
+Ref methods (`BrowserViewHandle`): `goBack()`, `goForward()`, `reload()`, `stop()`, `setTranslationEnabled(enabled: boolean)`, `retryUntranslated(roles: TextRole[])`. Turning translation off restores the original text without a reload. `retryUntranslated` sends again the texts of those roles that have no translation yet, for example once a model your `translate()` needed has finished downloading.
 
 The view renders nothing when the native module is missing.
 
@@ -105,13 +105,16 @@ The view renders nothing when the native module is missing.
 ```ts
 type CookieMode = 'off' | 'reject' | 'accept';
 type Container = { kind: 'site'; key: string } | { kind: 'ephemeral' };
-type TranslationState = 'off' | 'detecting' | 'skipped' | 'translating' | 'done' | 'error';
+type TranslationState = 'off' | 'detecting' | 'skipped' | 'translating' | 'refining' | 'done' | 'error';
 interface TranslationStateEvent { state: TranslationState; source?: string; target: string }
 interface PageInfo { url: string; declaredLanguage: string | null; sample: string; sourceHint?: string }
+type TextRole = 'article' | 'headline' | 'other';
+interface Draft { draft: string }
 interface TranslationOptions {
-  target: string; enabled: boolean; sourceHint?: string;
+  target: string; enabled: boolean; sourceHint?: string; cacheTag?: string;
   resolveSource(page: PageInfo): Promise<string | null>;
-  translate(texts: string[], source: string, target: string): Promise<(string | null)[]>;
+  translate(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | Draft | null)[]>;
+  refine?(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | null)[]>;
 }
 interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' | 'wall' }
 ```
@@ -131,7 +134,9 @@ If the target needs a download first, wait: pass the new `target` only once your
 You supply two functions.
 
 - `resolveSource(page)` returns the page's language code, or `null` to leave the page alone. `page.sample` is up to 2000 characters of the visible text the page would translate and `page.declaredLanguage` is the `lang` attribute. If the result is the same language as `target`, nothing is translated.
-- `translate(texts, source, target)` returns one result per input, in the same order. Return `null` for a text to keep the original. It is called for one batch at a time, up to 40 texts of up to 2000 characters each. A thrown error puts the state at `error` and keeps the original text. Results are cached by text, so repeated strings are translated once.
+- `translate(texts, source, target, roles)` returns one result per input, in the same order. Return `null` for a text to keep the original. It is called for one batch at a time, up to 40 texts of up to 2000 characters each, on-screen text first, then the article and headlines. A thrown error puts the state at `error` and keeps the original text. Results are cached by role and text (and `cacheTag`, if you set one), so repeated strings are translated once.
+- `roles[i]` says what the text is: `article` (the article's title or body), `headline` (a headline link on a page with no article, such as a home or section page) or `other` (menus, footers, buttons, related links, banners). The package finds the article from schema.org `Article` types in JSON-LD or microdata, `og:type`, `itemprop="articleBody"`, `<article>` and the densest block of paragraphs. A wrong guess only changes the role; what may be sent is decided by the same rules for every role. Use roles to send different text to different engines.
+- Optional `refine(texts, source, target, roles)`: return `{ draft }` from `translate()` for a text you want to improve later. The draft is shown at once; once every text on the page has its first result, drafts go to `refine()` with their original text, on-screen first. A string replaces the draft (with a short fade when it is on screen and Reduce Motion is off), `null` or a thrown error keeps it. The state is `refining` while second passes are out, then `done`. Refined results are cached, so a page seen again shows them straight away. Without `refine`, a draft is simply the result.
 
 Apple Translation, through a native module you write or install that exposes it:
 

@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Page translation tells your translator what each text is: `translate()` gains a fourth argument, `roles` (`article`, `headline` or `other`), so the article and headlines can go to a different engine from menus and footers. Translators that ignore it keep working.
+- Optional `refine()` second pass: return `{ draft }` from `translate()` to show a draft now and replace it once every text has its first result. New state `refining`; new option `cacheTag`; new ref method `retryUntranslated(roles)`.
 - Page translation reads text in open shadow roots, with the same skip rules as the rest of the page.
 - `onTranslationState` reports `translating` from the first batch, not from approval: a page with no text to translate no longer stays on `translating`. Re-enabling a page that was translated reports `done`.
 - DPG Media's privacy gate is handled again in both cookie modes (a local rule replaces the stale bundled one), and its redirect back to the publisher after a reject is no longer taken for a consent-or-pay wall.

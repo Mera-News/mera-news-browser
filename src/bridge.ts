@@ -5,6 +5,7 @@ export const MAX_ITEMS = 40;
 export const MAX_TEXT = 2000;
 export const MAX_NODES = 5000;
 export const MAX_PER_SECOND = 100;
+const ROLES = ['article', 'headline', 'other'];
 
 export interface Accepted { channel: 'page' | 'consent'; seq: unknown; data: unknown; replyId: string }
 
@@ -20,9 +21,12 @@ export function createBridge(opts: { android: boolean; now?: () => number }) {
       return typeof d.url === 'string' && (d.lang === null || typeof d.lang === 'string')
         && typeof d.sample === 'string' && d.sample.length <= MAX_TEXT;
     }
-    if (d.type !== 'batch' || !Array.isArray(d.items) || d.items.length > MAX_ITEMS) return false;
+    if (d.type !== 'batch' && d.type !== 'refine') return false;
+    if (!Array.isArray(d.items) || d.items.length > MAX_ITEMS) return false;
+    if (d.type === 'refine' && !(Number.isInteger(d.left) && d.left >= 0 && d.left < MAX_NODES)) return false;
     for (const i of d.items) {
       if (!i || !Number.isInteger(i.id) || i.id < 0 || i.id >= MAX_NODES || typeof i.text !== 'string' || i.text.length > MAX_TEXT) return false;
+      if (i.role !== undefined && !ROLES.includes(i.role)) return false;
     }
     return true;
   }

@@ -20,6 +20,12 @@ test.each([
   ['bad item', { type: 'batch', docId: 'd', items: [{ id: 'a', text: 'x' }] }, false],
   ['unknown type', { type: 'zap', docId: 'd' }, false],
   ['sample too long', { ...page, sample: 'x'.repeat(2001) }, false],
+  ['batch with roles', { type: 'batch', docId: 'd', items: [{ id: 0, text: 'x', role: 'article' }, { id: 1, text: 'y', role: 'headline' }, { id: 2, text: 'z', role: 'other' }] }, true],
+  ['unknown role', { type: 'batch', docId: 'd', items: [{ id: 0, text: 'x', role: 'nav' }] }, false],
+  ['refine with left', { type: 'refine', docId: 'd', left: 3, items: [{ id: 0, text: 'x', role: 'article' }] }, true],
+  ['empty refine that ends the queue', { type: 'refine', docId: 'd', left: 0, items: [] }, true],
+  ['refine without left', { type: 'refine', docId: 'd', items: [] }, false],
+  ['refine with a negative left', { type: 'refine', docId: 'd', left: -1, items: [] }, false],
 ])('page message: %s', (_n, data, ok) => {
   expect(ios().accept(msg('page', data), null) !== null).toBe(ok);
 });

@@ -1,0 +1,215 @@
+/**
+ * @jest-environment jsdom
+ * @jest-environment-options {"url": "https://news.example/artikel/123"}
+ */
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Which text the walker marks as the article, a headline or other, on pages shaped like real news sites.
+
+export {};
+type Msg = any;
+let posts: Msg[];
+let reply: (m: Msg) => any;
+let ioCallback: ((l: any[]) => void) | undefined;
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const upper = (m: Msg) => m.type === 'page' ? { translate: true } : { items: m.items.map((i: Msg) => ({ id: i.id, text: i.text.toUpperCase() })) };
+
+const realPush = history.pushState, realReplace = history.replaceState;
+const listeners: [string, any][] = [];
+const realAdd = window.addEventListener.bind(window);
+window.addEventListener = ((t: string, l: any, o?: any) => { listeners.push([t, l]); realAdd(t, l, o); }) as any;
+const observers: MutationObserver[] = [];
+const RealMO = window.MutationObserver;
+(window as any).MutationObserver = (globalThis as any).MutationObserver = class extends RealMO { constructor(cb: any) { super(cb); observers.push(this); } };
+function reset() {
+  listeners.splice(0).forEach(([t, l]) => window.removeEventListener(t, l));
+  observers.splice(0).forEach((o) => o.disconnect());
+  history.pushState = realPush; history.replaceState = realReplace;
+}
+
+async function load(html: string, opts: { path?: string; head?: string; io?: boolean; reply?: (m: Msg) => any } = {}) {
+  reset();
+  jest.resetModules();
+  jest.useFakeTimers();
+  realReplace.call(history, null, '', opts.path ?? '/artikel/123');
+  document.head.innerHTML = opts.head ?? '';
+  document.body.innerHTML = html;
+  posts = [];
+  reply = opts.reply ?? upper;
+  ioCallback = undefined;
+  (window as any).__meraPost = (_c: string, m: Msg) => { posts.push(m); return Promise.resolve(reply(m)); };
+  (globalThis as any).__meraPost = (window as any).__meraPost;
+  if (opts.io) (globalThis as any).IntersectionObserver = class { constructor(cb: any) { ioCallback = cb; } observe() {} disconnect() {} };
+  else delete (globalThis as any).IntersectionObserver;
+  require('../../src/injected/walker');
+  await flush();
+}
+const sent = (type = 'batch') => posts.filter((p) => p.type === type).flatMap((p) => p.items);
+// The role each text was last sent with.
+const roles = () => Object.fromEntries(sent().map((i: Msg) => [i.text, i.role]));
+const ld = (type: string) => `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': [{ '@type': 'WebPage' }, { '@type': type }] })}</script>`;
+const para = (s: string) => `<p>${s} ${'Dit is een lange alinea met genoeg tekst om als artikel te tellen.'.repeat(2)}</p>`;
+
+afterEach(() => { reset(); jest.useRealTimers(); });
+
+test('NOS-like article: NewsArticle JSON-LD, the body is a div of paragraphs; nav, related and footer stay other', async () => {
+  await load(`
+    <header><a href="/"><h1>NOS</h1></a><nav><a href="/sport">Sport</a></nav></header>
+    <main><h1>Kabinet valt over stikstof</h1><span>Gisteren, 18:00</span>
+      <div class="body">${para('Eén')}${para('Twee')}${para('Drie')}
+        <aside><h2>Lees ook</h2><a href="/a/2">Boeren protesteren opnieuw in Den Haag vandaag</a></aside></div>
+      <div class="share-buttons"><span>Deel dit artikel</span></div></main>
+    <footer><p>Over de NOS en hoe wij werken aan het nieuws</p></footer>`, { head: ld('NewsArticle') });
+  const r = roles();
+  expect(r['Kabinet valt over stikstof']).toBe('article');
+  expect(r[Object.keys(r).find((k) => k.startsWith('Eén'))!]).toBe('article');
+  expect(r['NOS']).toBe('other'); // a logo h1 that links home is not the title
+  expect(r['Sport']).toBe('other');
+  expect(r['Lees ook']).toBe('other');
+  expect(r['Boeren protesteren opnieuw in Den Haag vandaag']).toBe('other');
+  expect(r['Deel dit artikel']).toBe('other');
+  expect(r['Over de NOS en hoe wij werken aan het nieuws']).toBe('other');
+});
+
+test('tagesschau-like article: og:type article and an <article>; a teaser block inside it stays other', async () => {
+  await load(`
+    <nav><a href="/inland">Inland</a></nav>
+    <article class="container content-wrapper"><h1>Bundestag beschließt Haushalt</h1>
+      ${para('Der').replace(/<p>/g, '<p class="textabsatz">')}${para('Die')}
+      <div class="teaser-related"><a href="/x">Mehr zum Thema Haushalt und Schuldenbremse heute</a></div></article>
+    <article class="teaser"><a href="/y">Unwetter in Bayern richtet große Schäden an</a></article>`,
+    { head: '<meta property="og:type" content="article">' });
+  const r = roles();
+  expect(r['Bundestag beschließt Haushalt']).toBe('article');
+  expect(r[Object.keys(r).find((k) => k.startsWith('Der'))!]).toBe('article');
+  expect(r['Mehr zum Thema Haushalt und Schuldenbremse heute']).toBe('other');
+  // A link outside the article on an article page is a related story, not a headline.
+  expect(r['Unwetter in Bayern richtet große Schäden an']).toBe('other');
+  expect(r['Inland']).toBe('other');
+});
+
+test('DPG-like home page: no article, teaser links are headlines, menus and short links stay other', async () => {
+  await load(`
+    <header><nav><a href="/nieuws">Nieuws</a><a href="/sport">Sport</a></nav></header>
+    <main><section><article class="teaser"><h3><a href="/a/1">Brand in Rotterdamse haven onder controle na nachtelijke inzet</a></h3>
+      <p>Brandweer was de hele nacht bezig</p></article>
+      <ul><li><a href="/a/2">Kabinet wil huurprijzen in 2027 bevriezen voor sociale huur</a></li>
+      <li><a href="/a/3">Meer</a></li></ul></section></main>
+    <footer><a href="/privacy">Privacy en cookies bij onze nieuwssites en apps</a></footer>`, { path: '/', head: '<meta property="og:type" content="website">' });
+  const r = roles();
+  expect(r['Brand in Rotterdamse haven onder controle na nachtelijke inzet']).toBe('headline');
+  expect(r['Kabinet wil huurprijzen in 2027 bevriezen voor sociale huur']).toBe('headline');
+  expect(r['Brandweer was de hele nacht bezig']).toBe('other');
+  expect(r['Meer']).toBe('other');
+  expect(r['Nieuws']).toBe('other');
+  expect(r['Privacy en cookies bij onze nieuwssites en apps']).toBe('other');
+});
+
+test('Hindi article: JSON-LD in @graph, no <article>; the densest block is the body and og:title finds the title', async () => {
+  const p = (s: string) => `<p>${s} सरकार ने आज संसद में नया विधेयक पेश किया जिससे किसानों को सीधा लाभ मिलेगा और फसल की कीमतें स्थिर रहेंगी।</p>`;
+  await load(`
+    <div class="menu"><a href="/desh">देश</a></div>
+    <div class="top"><h1>संसद में कृषि विधेयक पेश</h1></div>
+    <div class="story"><div class="content">${p('पहला')}${p('दूसरा')}${p('तीसरा')}${p('चौथा')}</div></div>
+    <div class="side"><a href="/b">राज्यों में बारिश से जनजीवन अस्त व्यस्त हुआ है</a></div>`,
+    { head: `${ld('NewsArticle')}<meta property="og:title" content="संसद में कृषि विधेयक पेश | समाचार">` });
+  const r = roles();
+  expect(r['संसद में कृषि विधेयक पेश']).toBe('article');
+  expect(r[Object.keys(r).find((k) => k.startsWith('पहला'))!]).toBe('article');
+  expect(r['देश']).toBe('other');
+  expect(r['राज्यों में बारिश से जनजीवन अस्त व्यस्त हुआ है']).toBe('other');
+});
+
+test('a page with no signal and no block of prose has no article: its body text is other', async () => {
+  await load('<main><p>Kurzer Text</p><p>Noch einer</p></main>');
+  expect(Object.values(roles())).toEqual(['other', 'other']);
+});
+
+test('an article body that renders late is sent again as the article, original text, over what it shows', async () => {
+  await load('<div id="app"><h3><a href="/z">Ein verwandter Artikel über die Bahn heute</a></h3><p id="lead">Vorspann</p></div>',
+    { head: ld('NewsArticle') });
+  // An article signal with no body yet: links are not sent as headlines.
+  expect(roles()['Ein verwandter Artikel über die Bahn heute']).toBe('other');
+  expect(document.getElementById('lead')!.textContent).toBe('VORSPANN');
+  const body = document.createElement('div');
+  body.innerHTML = para('Erster') + para('Zweiter') + para('Dritter');
+  document.getElementById('lead')!.after(body);
+  body.prepend(document.getElementById('lead')!);
+  await flush();
+  jest.advanceTimersByTime(301);
+  await flush();
+  const lead = sent().filter((i: Msg) => i.text === 'Vorspann');
+  expect(lead.map((i: Msg) => i.role)).toEqual(['other', 'article']);
+  expect(document.getElementById('lead')!.textContent).toBe('VORSPANN');
+});
+
+test('a route change in a single-page app classifies the new page afresh', async () => {
+  await load(`<article><h1>Artikel Titel</h1>${para('Eins')}${para('Zwei')}</article>`, { head: ld('NewsArticle') });
+  expect(roles()['Artikel Titel']).toBe('article');
+  document.head.innerHTML = '';
+  history.pushState({}, '', '/');
+  document.body.innerHTML = '<section><h2><a href="/a">Neue Schlagzeile über das Wetter am Wochenende</a></h2></section>';
+  await flush();
+  jest.advanceTimersByTime(301);
+  await flush();
+  expect(roles()['Neue Schlagzeile über das Wetter am Wochenende']).toBe('headline');
+});
+
+test('drafts get a second pass after every first pass, and only text on screen fades in', async () => {
+  const animate = jest.fn();
+  (HTMLElement.prototype as any).animate = animate;
+  await load(`<article><h1 id="t">Titel</h1>${para('Eins')}${para('Zwei')}</article><nav><a href="/">Start</a></nav>`, {
+    head: ld('NewsArticle'),
+    io: true,
+    reply: (m) => m.type === 'page' ? { translate: true }
+      : m.type === 'batch' ? { items: m.items.map((i: Msg) => ({ id: i.id, text: `d:${i.text}`, refine: i.role !== 'other' })) }
+      : { items: m.items.map((i: Msg) => ({ id: i.id, text: `R:${i.text}` })) },
+  });
+  ioCallback!([{ target: document.getElementById('t'), isIntersecting: true }]);
+  await flush();
+  const order = posts.filter((p) => p.type !== 'page').map((p) => p.type);
+  expect(order).toEqual(['batch', 'refine']);
+  const refine = posts.find((p) => p.type === 'refine');
+  expect(refine.left).toBe(0);
+  expect(refine.items.map((i: Msg) => i.text)).toContain('Titel');
+  expect(refine.items.every((i: Msg) => i.role === 'article')).toBe(true);
+  expect(document.getElementById('t')!.textContent).toBe('R:Titel');
+  expect(document.querySelector('nav a')!.textContent).toBe('d:Start');
+  expect(animate).toHaveBeenCalledTimes(1); // the title is the one node on screen
+  delete (HTMLElement.prototype as any).animate;
+});
+
+test('Reduce Motion swaps refined text with no fade', async () => {
+  const animate = jest.fn();
+  (HTMLElement.prototype as any).animate = animate;
+  (window as any).matchMedia = (q: string) => ({ matches: q.includes('reduce') });
+  await load(`<article><h1 id="t">Titel</h1>${para('Eins')}${para('Zwei')}</article>`, {
+    head: ld('NewsArticle'),
+    io: true,
+    reply: (m) => m.type === 'page' ? { translate: true }
+      : { items: m.items.map((i: Msg) => ({ id: i.id, text: `x:${i.text}`, refine: m.type === 'batch' })) },
+  });
+  ioCallback!([{ target: document.getElementById('t'), isIntersecting: true }]);
+  await flush();
+  expect(document.getElementById('t')!.textContent).toBe('x:Titel');
+  expect(animate).not.toHaveBeenCalled();
+  delete (HTMLElement.prototype as any).animate;
+  delete (window as any).matchMedia;
+});
+
+test('retry re-sends only untranslated nodes of the asked roles', async () => {
+  let ready = false;
+  await load(`<article><h1>Titel</h1>${para('Eins')}${para('Zwei')}</article><nav><a href="/x">Menü</a></nav>`, {
+    head: ld('NewsArticle'),
+    reply: (m) => m.type === 'page' ? { translate: true }
+      : { items: m.items.map((i: Msg) => ({ id: i.id, text: i.role === 'other' && !ready ? null : i.text.toUpperCase() })) },
+  });
+  expect(document.querySelector('nav a')!.textContent).toBe('Menü');
+  const before = posts.length;
+  ready = true;
+  (window as any).__meraTranslate.retry(['other']);
+  await flush();
+  const again = posts.slice(before).flatMap((p) => p.items);
+  expect(again.map((i: Msg) => i.text)).toEqual(['Menü']);
+  expect(document.querySelector('nav a')!.textContent).toBe('MENÜ');
+});

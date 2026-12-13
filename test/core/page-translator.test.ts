@@ -19,7 +19,7 @@ test('resolves the source, then translates a batch', async () => {
   expect(await s.page()).toEqual({ translate: true });
   expect(s.resolveSource).toHaveBeenCalledWith({ url: 'https://a.de/', declaredLanguage: 'de', sample: 'hallo', sourceHint: undefined });
   expect(await s.batch(['a', 'b'])).toEqual({ items: [{ id: 0, text: 'A' }, { id: 1, text: 'B' }] });
-  expect(s.translate).toHaveBeenCalledWith(['a', 'b'], 'de', 'en');
+  expect(s.translate).toHaveBeenCalledWith(['a', 'b'], 'de', 'en', ['other', 'other']);
   expect(s.states).toEqual(['detecting', 'detecting', 'translating', 'done']);
 });
 
@@ -75,7 +75,7 @@ test('a repeated text is served from the cache', async () => {
   await s.batch(['a']);
   expect(await s.batch(['a', 'b'])).toEqual({ items: [{ id: 0, text: 'A' }, { id: 1, text: 'B' }] });
   expect(s.translate).toHaveBeenCalledTimes(2);
-  expect(s.translate).toHaveBeenLastCalledWith(['b'], 'de', 'en');
+  expect(s.translate).toHaveBeenLastCalledWith(['b'], 'de', 'en', ['other']);
 });
 
 test('null results keep the original and are not cached', async () => {

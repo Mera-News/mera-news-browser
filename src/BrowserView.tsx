@@ -8,7 +8,7 @@ import { createConsentHost } from './consent/host';
 import { createConsentWallGuard } from './consent/wall';
 import { getNativeView, isBrowserAvailable } from './native';
 import { createPageTranslator } from './translate/page-translator';
-import type { ConsentEvent, Container, CookieMode, NativeMessage, Protections, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
+import type { ConsentEvent, Container, CookieMode, NativeMessage, Protections, TextRole, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
 
 export interface BrowserViewProps {
   initialUrl: string;
@@ -29,6 +29,8 @@ export interface BrowserViewProps {
 export interface BrowserViewHandle {
   goBack(): void; goForward(): void; reload(): void; stop(): void;
   setTranslationEnabled(enabled: boolean): void;
+  /** Translate again the nodes of these roles that have no translation yet (a host model became ready). */
+  retryUntranslated(roles: TextRole[]): void;
 }
 
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return null; } };
@@ -82,6 +84,8 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     reload: () => native.current?.reload(),
     stop: () => native.current?.stopLoading(),
     setTranslationEnabled,
+    retryUntranslated: (roles) =>
+      native.current?.evaluateInPage(`window.__meraTranslate && window.__meraTranslate.retry(${JSON.stringify(roles)})`),
   }));
 
   // Every message gets exactly one reply so native frees its pending slot.
