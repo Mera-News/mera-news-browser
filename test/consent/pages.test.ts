@@ -53,7 +53,9 @@ describe.each(cases)('%s', (fixture, cmp, buttons) => {
 
 // DPG Media's privacy gate draws its banner in the open shadow root of a body div whose id is 16 random consonants on every load.
 describe('dpgmedia.html', () => {
-  async function gate(mode: 'reject' | 'accept') {
+  // renderAfter: the layer is drawn that long after the host is attached, as on a phone, where the config
+  // fetch is slower than autoconsent's first passes; nothing in the light DOM changes meanwhile.
+  async function gate(mode: 'reject' | 'accept', renderAfter = 0) {
     document.body.innerHTML = readFileSync(join(__dirname, '../fixtures/consent/dpgmedia.html'), 'utf8').replace(/^[\s\S]*<body>|<\/body>[\s\S]*$/g, '');
     const host = document.createElement('div');
     host.id = Array.from({ length: 16 }, () => 'bcdfghjklmnpqrstvwxyz'[Math.floor(Math.random() * 21)]).join('');
@@ -68,7 +70,8 @@ describe('dpgmedia.html', () => {
         else host.remove();
       }));
     };
-    show('pg-first-layer');
+    if (renderAfter) setTimeout(() => show('pg-first-layer'), renderAfter);
+    else show('pg-first-layer');
     const events: ConsentEvent[] = [];
     const consent = createConsentHost({ mode, onConsent: (e) => events.push(e) });
     (globalThis as any).__meraPost = (_c: string, data: unknown) => consent.handle(data, { url: 'https://myprivacy.dpgmedia.nl/consent?siteKey=k', isMainFrame: true });
@@ -80,6 +83,12 @@ describe('dpgmedia.html', () => {
 
   test('reject mode opens the settings and rejects all', async () => {
     const { clicked, events } = await gate('reject');
+    expect(clicked).toEqual(['pg-configure-btn', 'pg-reject-btn']);
+    expect(events).toEqual([{ action: 'optOut', cmp: 'dpgmedia-nl', result: 'done' }]);
+  });
+
+  test('a banner drawn after autoconsent started looking is still rejected', async () => {
+    const { clicked, events } = await gate('reject', 1500);
     expect(clicked).toEqual(['pg-configure-btn', 'pg-reject-btn']);
     expect(events).toEqual([{ action: 'optOut', cmp: 'dpgmedia-nl', result: 'done' }]);
   });

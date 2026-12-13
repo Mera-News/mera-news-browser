@@ -1,20 +1,10 @@
 <!doctype html>
+<!-- DPG Media's privacy gate (myprivacy.dpgmedia.nl/consent), light DOM as served. consent.js appends a body div
+     with a random 16-consonant id, attaches an open shadow root and renders a layer into it once its config
+     loads. The templates hold the rendered shadow markup of each layer, copied from the live page with
+     styles stripped and long paragraphs and purpose rows cut. -->
 <html lang="nl"><body>
-<div class="container"><div id="message" class="modal"><div class="dpg-loader"></div></div></div>
-<template id="pg-first-layer">
-  <div id="pg-wrapper"></div>
-  <div id="pg-modal" role="dialog" style="position:fixed">
-    <h3>Jouw privacy-instellingen</h3>
-    <p>Door op "Akkoord" te klikken, geef je toestemming. Wil je niet alles toestaan, klik dan op "Instellen".</p>
-    <button id="pg-accept-btn">Akkoord</button>
-    <button id="pg-configure-btn">Instellen</button>
-  </div>
-</template>
-<template id="pg-second-layer">
-  <div id="pg-modal" role="dialog" style="position:fixed">
-    <button id="pg-accept-btn">Alles accepteren</button>
-    <button id="pg-reject-btn">Alles weigeren</button>
-    <button id="pg-save-preferences-btn">Opslaan</button>
-  </div>
-</template>
+<div class="container"><div id="message" class="modal"><div class="modal__header"><div class="modal__header__logo"><img alt="dpg media logo"></div></div><div class="modal__body"><div class="modal__body__text"><div class="dpg-loader"><div aria-busy="true" class="wrapper inline-block" data-testid="dpg-loader"></div></div></div></div></div></div>
+<template id="pg-first-layer"><div><div id="pg-wrapper" class="svelte-1hjru9r"></div> <div id="pg-modal" role="dialog" aria-modal="true" aria-labelledby="layer-title" tabindex="-1" class="svelte-1hjru9r" style="position:fixed"><div id="pg-first-layer" class="svelte-157vc5b"><header id="pg-header" class="svelte-14rnlnm"> <div id="pg-header-content" class="pg-side-padding svelte-14rnlnm"><img id="pg-header-logo" class="logo svelte-14rnlnm" alt="DPG Media"> <img id="pg-brand-header-logo" alt="Logo" class="logo svelte-14rnlnm logo-narrow"> <div id="login-btn-container" class="login-container svelte-14rnlnm"><button id="pg-login-btn" class="pg-btn pg-btn-primary svelte-14rnlnm" aria-label="Inloggen">Inloggen</button></div></div></header> <main id="pg-body" class="pg-side-padding svelte-157vc5b"><h1 id="layer-title" class="svelte-157vc5b">Jouw privacy-instellingen</h1> <div><p class="svelte-157vc5b">BN Destem en DPG Media gebruiken cookies om informatie over je apparaat, locatie, browser en surfgedrag te verzamelen.</p> <h3>Geef toestemming of stel je eigen keuze in</h3> <p class="last-paragraph svelte-157vc5b">Door op "Akkoord" te klikken, geef je toestemming voor bovenstaande doeleinden. Wil je niet alles toestaan, klik dan op "Instellen".</p></div></main> <footer id="pg-footer" class="svelte-j0tow0"><fieldset id="pg-footer-content" class="pg-side-padding svelte-j0tow0"><button id="pg-accept-btn" class="pg-btn pg-btn-primary svelte-157vc5b">Akkoord</button> <button class="pg-btn pg-btn-secondary svelte-157vc5b" id="pg-configure-btn">Instellen</button></fieldset></footer></div></div></div></template>
+<template id="pg-second-layer"><div><div id="pg-wrapper" class="svelte-1hjru9r"></div> <div id="pg-modal" role="dialog" aria-modal="true" aria-labelledby="layer-title" tabindex="-1" class="svelte-1hjru9r" style="position:fixed"><div id="pg-second-layer" class="svelte-29do4b"><main id="pg-body" class="svelte-29do4b"><h1 id="layer-title">Instellen</h1></main> <footer id="pg-footer" class="svelte-j0tow0"><fieldset id="pg-footer-content" class="pg-side-padding svelte-j0tow0"><div id="footer-buttons" class="svelte-yxraav"><button class="pg-btn pg-btn-secondary svelte-yxraav" id="pg-accept-btn">Alles aanvaarden</button> <button class="pg-btn pg-btn-secondary svelte-yxraav" id="pg-reject-btn">Alles weigeren</button> <button class="pg-btn pg-btn-primary svelte-yxraav" id="pg-save-preferences-btn">Voorkeuren opslaan</button></div></fieldset></footer></div></div></div></template>
 </body></html>
