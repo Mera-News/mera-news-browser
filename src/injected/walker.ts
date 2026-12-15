@@ -320,8 +320,8 @@ function reclassify(): void {
     const role = roleOf(e.node);
     if (role === e.role) continue;
     e.role = role;
-    refineQ.delete(id);
-    if (e.node.isConnected) pending.add(id);
+    // A node gone from the page stays queued, so the refine queue still ends and the host hears it.
+    if (e.node.isConnected) { refineQ.delete(id); pending.add(id); }
   }
 }
 

@@ -12,14 +12,14 @@ export function createPageTranslator(
   let enabled = getOptions().enabled;
   // source: the page's resolved language (also when skipped); target: what this document is translated into.
   // translating: the host agreed to translate this document; begun: its first batch arrived.
-  // refining: second passes are still out for this document.
-  type Doc = { id: string; source: string | null; target: string; translating: boolean; begun: boolean; refining: boolean };
+  // drafts: nodes showing a draft that awaits its second pass; while any do, the document is refining.
+  type Doc = { id: string; source: string | null; target: string; translating: boolean; begun: boolean; drafts: Set<number> };
   let doc: Doc | null = null;
   const emit = (state: TranslationState) => onState({ state, source: doc?.source ?? undefined, target: doc?.target ?? getOptions().target });
 
   async function page(d: any) {
     const o = getOptions();
-    doc = { id: d.docId, source: null, target: o.target, translating: false, begun: false, refining: false };
+    doc = { id: d.docId, source: null, target: o.target, translating: false, begun: false, drafts: new Set() };
     if (!enabled) { emit('off'); return { translate: false }; }
     emit('detecting');
     try {
@@ -93,7 +93,10 @@ export function createPageTranslator(
       }
     }
     if (doc !== cur || cur.target !== getOptions().target) return null; // the page moved on while this batch was away
-    emit(cur.refining ? 'refining' : 'done');
+    // A node sent again (a new role) may now be final. Refining starts with the first draft, not with the
+    // walker's refine: on a slow phone the cloud has answered by then and the refine returns at once.
+    for (const [id, r] of out) r.refine ? cur.drafts.add(id) : cur.drafts.delete(id);
+    emit(cur.drafts.size ? 'refining' : 'done');
     return { items: (d.items as { id: number }[]).map((i) => ({ id: i.id, ...(out.get(i.id) ?? { text: null }) })) };
   }
 
@@ -104,8 +107,7 @@ export function createPageTranslator(
     const cur = doc;
     if (!current(cur, d) || !o.refine) return null;
     const items = d.items as { id: number; text: string; role?: string }[];
-    cur.refining = d.left > 0 || items.length > 0;
-    if (cur.refining) emit('refining');
+    if (d.left > 0 || items.length > 0) emit('refining');
     const out = new Map<number, string | null>();
     const misses = items.filter((i) => {
       const r = hit(keyOf('r', 'other', cur, i.text));
@@ -127,7 +129,7 @@ export function createPageTranslator(
     }
     if (doc !== cur || cur.target !== getOptions().target) return null;
     if (d.left === 0) {
-      cur.refining = false;
+      cur.drafts.clear();
       emit('done');
     }
     return { items: items.map((i) => ({ id: i.id, text: out.get(i.id) ?? null })) };
@@ -140,11 +142,11 @@ export function createPageTranslator(
     setEnabled(on: boolean) {
       enabled = on;
       // The walker re-sends 'page' after being enabled, which resolves the source.
-      emit(!on ? 'off' : doc?.begun ? (doc.refining ? 'refining' : 'done') : 'detecting');
+      emit(!on ? 'off' : doc?.begun ? (doc.drafts.size ? 'refining' : 'done') : 'detecting');
     },
     // The host changed the target: the next 'page' message starts a document for it, so results for the old one are dropped.
     retarget() {
-      doc = doc && { ...doc, id: '', translating: false, begun: false, refining: false, source: null, target: getOptions().target };
+      doc = doc && { ...doc, id: '', translating: false, begun: false, drafts: new Set(), source: null, target: getOptions().target };
       emit(enabled ? 'detecting' : 'off');
     },
   };

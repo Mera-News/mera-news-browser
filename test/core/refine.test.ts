@@ -37,7 +37,7 @@ test('a batch while second passes are out keeps saying refining', async () => {
   await s.page();
   await s.batch([['titel', 'article']]);
   await s.ref([['titel', 'article']], 2);
-  await s.batch([['neu', 'other']]);
+  await s.t.handle({ type: 'batch', docId: 'd1', items: [{ id: 1, text: 'neu', role: 'other' }] });
   expect(s.states.at(-1)).toBe('refining');
 });
 
@@ -100,4 +100,32 @@ test('a refine for an old document is dropped', async () => {
   await s.page('d2');
   expect(await s.ref([['titel', 'article']], 0, 'd1')).toBeNull();
   expect(s.refine).not.toHaveBeenCalled();
+});
+
+// A slow phone finishes its last first pass after the cloud answered, so the walker's refine comes
+// back at once: 'refining' must start with the first draft, or the host never shows it.
+test('a first pass that hands out drafts says refining at once, through later batches', async () => {
+  const s = setup();
+  await s.page();
+  await s.batch([['titel', 'article']]);
+  expect(s.states.slice(-2)).toEqual(['translating', 'refining']);
+  await s.t.handle({ type: 'batch', docId: 'd1', items: [{ id: 1, text: 'menü', role: 'other' }] });
+  expect(s.states.at(-1)).toBe('refining');
+  await s.ref([['titel', 'article']], 0);
+  expect(s.states.at(-1)).toBe('done');
+});
+
+test('a draft sent again as a batch and answered in full ends refining', async () => {
+  const s = setup();
+  await s.page();
+  await s.batch([['titel', 'article']]);
+  expect(await s.batch([['titel', 'other']])).toEqual({ items: [{ id: 0, text: 'f:titel' }] });
+  expect(s.states.at(-1)).toBe('done');
+});
+
+test('a first pass with no drafts says done', async () => {
+  const s = setup();
+  await s.page();
+  await s.batch([['menü', 'other']]);
+  expect(s.states.slice(-2)).toEqual(['translating', 'done']);
 });
