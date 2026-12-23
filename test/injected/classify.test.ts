@@ -245,3 +245,37 @@ test('retry re-sends only untranslated nodes of the asked roles', async () => {
   expect(again.map((i: Msg) => i.text)).toEqual(['Menü']);
   expect(document.querySelector('nav a')!.textContent).toBe('MENÜ');
 });
+
+const settle = async () => { await flush(); jest.advanceTimersByTime(301); await flush(); };
+const story = (title: string, lead: string, extra = '') =>
+  `<article><h1>${title}</h1>${para(lead)}${para(`${lead} twee`)}${extra}</article>`;
+const startingWith = (s: string) => sent().filter((i: Msg) => i.text.startsWith(s));
+
+test('a site that swaps its article for a new copy while loading: the copy is still the article', async () => {
+  await load(story('Oude titel', 'Oud'), { head: ld('NewsArticle') });
+  document.querySelector('article')!.outerHTML = story('Nieuwe titel', 'Nieuw',
+    '<div contenteditable><p>getypte tekst</p></div><textarea>concept</textarea><div role="textbox">zoekvraag</div>');
+  await settle();
+  expect(roles()['Nieuwe titel']).toBe('article');
+  expect(startingWith('Nieuw ').map((i: Msg) => i.role)).toEqual(['article', 'article']);
+  expect(sent().map((i: Msg) => i.text).join()).not.toMatch(/getypte|concept|zoekvraag/);
+});
+
+test('a title outside the article that is replaced by a new copy is found again', async () => {
+  await load(`<h1>Oude titel</h1><article>${para('Eins')}${para('Zwei')}</article>`, { head: ld('NewsArticle') });
+  document.querySelector('h1')!.outerHTML = '<h1>Nieuwe titel</h1>';
+  await settle();
+  expect(roles()['Nieuwe titel']).toBe('article');
+});
+
+test('an article removed with no replacement leaves the rest translated and sends nothing twice', async () => {
+  await load(`<nav><a href="/">Start</a></nav>${story('Titel', 'Eins')}<div id="more"></div>`, { head: ld('NewsArticle') });
+  document.querySelector('article')!.remove();
+  for (const text of ['Later', 'Nog later']) {
+    document.getElementById('more')!.insertAdjacentHTML('beforeend', `<span>${text}</span>`);
+    await settle();
+  }
+  expect(document.querySelector('nav a')!.textContent).toBe('START');
+  expect(sent().map((i: Msg) => i.text).filter((t: string) => !t.startsWith('Eins')).sort()).toEqual(['Later', 'Nog later', 'Start', 'Titel']);
+  expect(sent()).toHaveLength(6);
+});

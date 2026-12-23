@@ -313,7 +313,8 @@ async function pump(): Promise<void> {
 
 // The article was found after its nodes were sent: they go again under their new role, over what they show.
 function reclassify(): void {
-  if (art.root || !document.body) return;
+  // A site may swap its article or title for a new copy while loading: a detached one no longer counts.
+  if ((art.root?.isConnected && art.title?.isConnected !== false) || !document.body) return;
   classify();
   if (!art.root) return;
   for (const [id, e] of entries) {
