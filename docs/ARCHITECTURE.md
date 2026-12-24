@@ -164,9 +164,16 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   with no article signal. While a signalled article has no root yet, the walker classifies again on
   each mutation flush; once found, nodes whose role changed are sent again with their original text.
   A new document (including a `pushState` route) starts classification afresh.
-- Second passes: a batch reply item may carry `refine: true` (the host returned a `{ draft }`). Once
-  the walker's primary queue is empty it sends `refine` messages (same item shape, plus `left`, the
-  queue size after this message); a refine with `left: 0`, possibly with no items, ends `refining`.
+- Second passes: a batch reply item may carry `refine: true` (the host returned a `{ draft }`). The
+  walker sends `refine` messages (same item shape, plus `left`, the nodes on screen that still wait
+  after this message) beside its batches, one of each kind at a time: a live page adds text for as
+  long as it is open, so its first pass may never finish. A refine with `left: 0`, possibly with no
+  items, ends `refining` for the rest of the document. It is also sent when a batch got no reply,
+  since the host may have counted drafts the page never saw.
+- Limits: native answers a page message with null after 60 s, so a host call is given up after 55 s
+  and counts as failed, and `refining` ends after 120 s (one first pass and one second pass) whatever
+  the page does. Both count seconds in which the app ran. `onStalled` reports either, once a document.
+- Second passes, on the page: a reply is dropped for a node whose text changed while it was out.
   A refined result is written over the draft (a 120 ms Web Animations opacity fade on the parent
   when on screen and Reduce Motion is off). `__meraTranslate.retry(roles)`, from
   `retryUntranslated`, re-queues untranslated nodes of those roles. Cache keys are

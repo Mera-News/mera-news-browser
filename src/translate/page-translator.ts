@@ -1,8 +1,29 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
-import type { TextRole, TranslationOptions, TranslationState, TranslationStateEvent } from '../types';
+import type { StallEvent, TextRole, TranslationOptions, TranslationState, TranslationStateEvent } from '../types';
 
 const CACHE_MAX = 5000;
+// Native answers a page message with null after 60 s and the walker moves on. A host call is given up before
+// that, so host and walker always agree on what was answered.
+const REPLY_MS = 55_000;
+// On-screen text goes first in both passes, so it is final within one first pass and one second pass: two
+// 60 s windows. Past that nothing ends the stage, or new text keeps extending it.
+const REFINING_MS = 120_000;
 const base = (l: string) => l.toLowerCase().split(/[-_]/)[0];
+
+// Counts seconds in which the app ran: a phone locked mid-page is not a slow page, which a timeout would call it.
+function after(ms: number, run: () => void): () => void {
+  let left = ms / 1000;
+  const t = setInterval(() => { if (--left <= 0) { clearInterval(t); run(); } }, 1000);
+  return () => clearInterval(t);
+}
+
+const LATE = Symbol('late');
+function inTime<T>(p: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = after(REPLY_MS, () => reject(LATE));
+    p.then(resolve, reject).finally(cancel);
+  });
+}
 
 export function createPageTranslator(
   getOptions: () => TranslationOptions,
@@ -13,26 +34,60 @@ export function createPageTranslator(
   // source: the page's resolved language (also when skipped); target: what this document is translated into.
   // translating: the host agreed to translate this document; begun: its first batch arrived.
   // drafts: nodes showing a draft that awaits its second pass; while any do, the document is refining.
-  type Doc = { id: string; source: string | null; target: string; translating: boolean; begun: boolean; drafts: Set<number> };
+  // ended: refining is over for this document (what is on screen is final, or the limit hit); the rest goes on quietly.
+  type Doc = {
+    id: string; source: string | null; target: string; translating: boolean; begun: boolean; drafts: Set<number>;
+    ended: boolean; stalled: boolean; batches: number; refines: number; shown: number;
+  };
+  const newDoc = (d: Pick<Doc, 'id' | 'target'>): Doc =>
+    ({ ...d, source: null, translating: false, begun: false, drafts: new Set(), ended: false, stalled: false, batches: 0, refines: 0, shown: 0 });
   let doc: Doc | null = null;
+  let stopLimit: (() => void) | undefined;
   const emit = (state: TranslationState) => onState({ state, source: doc?.source ?? undefined, target: doc?.target ?? getOptions().target });
+
+  const stopTimer = () => { stopLimit?.(); stopLimit = undefined; };
+  const end = (cur: Doc) => {
+    cur.ended = true;
+    cur.drafts.clear();
+    stopTimer();
+  };
+  const stall = (cur: Doc, stage: StallEvent['stage'], ms: number) => {
+    if (cur.stalled || cur.ended) return;
+    cur.stalled = true;
+    getOptions().onStalled?.({ stage, ms, batches: cur.batches, refines: cur.refines, shown: cur.shown, drafts: cur.drafts.size });
+  };
+  // What the document is once some of its text is translated.
+  const progress = (cur: Doc) => {
+    if (!cur.drafts.size) {
+      stopTimer();
+      return emit('done');
+    }
+    stopLimit ??= after(REFINING_MS, () => {
+      stall(cur, 'refining', REFINING_MS);
+      end(cur);
+      emit('done');
+    });
+    emit('refining');
+  };
+  const start = (d: Doc) => { stopTimer(); doc = d; };
 
   async function page(d: any) {
     const o = getOptions();
-    doc = { id: d.docId, source: null, target: o.target, translating: false, begun: false, drafts: new Set() };
+    const cur = newDoc({ id: d.docId, target: o.target });
+    start(cur);
     if (!enabled) { emit('off'); return { translate: false }; }
     emit('detecting');
     try {
       const source = await o.resolveSource({ url: d.url, declaredLanguage: d.lang, sample: d.sample, sourceHint: o.sourceHint });
-      if (doc?.id !== d.docId) return null;
-      if (source) doc.source = source;
+      if (doc !== cur) return null;
+      if (source) cur.source = source;
       if (!source || base(source) === base(o.target)) { emit('skipped'); return { translate: false }; }
-      doc.translating = true;
+      cur.translating = true;
       // 'translating' waits for the first batch: a page whose walker finds no text sends none.
       emit('detecting');
       return { translate: true };
     } catch {
-      if (doc?.id === d.docId) emit('error');
+      if (doc === cur) emit('error');
       return { translate: false };
     }
   }
@@ -59,6 +114,7 @@ export function createPageTranslator(
     const cur = doc;
     // a target changed since this document was set up: its results belong to the old target
     if (!current(cur, d)) return null;
+    cur.batches++;
     if (!cur.begun) {
       cur.begun = true;
       emit('translating');
@@ -75,7 +131,7 @@ export function createPageTranslator(
     }
     if (misses.length) {
       try {
-        const res = await o.translate(misses.map((m) => m.text), cur.source!, cur.target, misses.map((m) => m.role));
+        const res = await inTime(o.translate(misses.map((m) => m.text), cur.source!, cur.target, misses.map((m) => m.role)));
         misses.forEach((m, n) => {
           const r = res[n] ?? null;
           if (typeof r === 'string') {
@@ -87,27 +143,39 @@ export function createPageTranslator(
             put(keyOf(o.refine ? 'd' : 'f', m.role, cur, m.text), r.draft);
           } else out.set(m.id, { text: null });
         });
-      } catch {
-        if (doc === cur) emit('error');
+      } catch (e) {
+        if (doc !== cur || !enabled) return null;
+        // Out of time on a page that already shows translations is not a failed page.
+        if (e === LATE && cur.shown) {
+          if (cur.drafts.size) stall(cur, 'refining', REPLY_MS);
+          progress(cur);
+        } else {
+          if (e === LATE) stall(cur, 'translating', REPLY_MS);
+          emit('error');
+        }
         return null;
       }
     }
     if (doc !== cur || cur.target !== getOptions().target) return null; // the page moved on while this batch was away
     // A node sent again (a new role) may now be final. Refining starts with the first draft, not with the
     // walker's refine: on a slow phone the cloud has answered by then and the refine returns at once.
-    for (const [id, r] of out) r.refine ? cur.drafts.add(id) : cur.drafts.delete(id);
-    emit(cur.drafts.size ? 'refining' : 'done');
+    for (const [id, r] of out) {
+      if (r.text !== null) cur.shown++;
+      if (r.refine && !cur.ended) cur.drafts.add(id);
+      else cur.drafts.delete(id);
+    }
+    if (enabled) progress(cur);
     return { items: (d.items as { id: number }[]).map((i) => ({ id: i.id, ...(out.get(i.id) ?? { text: null }) })) };
   }
 
-  // Second passes for drafts. The walker sends these only once every node has its first pass, and says
-  // how many are left, so 'refining' ends when its queue does. A failed pass keeps the drafts.
+  // Second passes for drafts. The walker says how many nodes on screen still wait, so 'refining' ends when
+  // what the reader sees is final; the rest goes on quietly. A failed pass keeps the drafts.
   async function refine(d: any) {
     const o = getOptions();
     const cur = doc;
     if (!current(cur, d) || !o.refine) return null;
     const items = d.items as { id: number; text: string; role?: string }[];
-    if (d.left > 0 || items.length > 0) emit('refining');
+    if (items.length) cur.refines++;
     const out = new Map<number, string | null>();
     const misses = items.filter((i) => {
       const r = hit(keyOf('r', 'other', cur, i.text));
@@ -117,9 +185,10 @@ export function createPageTranslator(
     if (misses.length) {
       let res: (string | null)[] = [];
       try {
-        res = await o.refine(misses.map((m) => m.text), cur.source!, cur.target, misses.map(roleOf));
-      } catch {
+        res = await inTime(o.refine(misses.map((m) => m.text), cur.source!, cur.target, misses.map(roleOf)));
+      } catch (e) {
         // the drafts stay
+        if (e === LATE && doc === cur && enabled) stall(cur, 'refining', REPLY_MS);
       }
       misses.forEach((m, n) => {
         const r = typeof res[n] === 'string' ? (res[n] as string) : null;
@@ -128,9 +197,10 @@ export function createPageTranslator(
       });
     }
     if (doc !== cur || cur.target !== getOptions().target) return null;
-    if (d.left === 0) {
-      cur.drafts.clear();
-      emit('done');
+    // With no draft out there is nothing to end: the state (an error too) stands.
+    if (d.left === 0 && cur.drafts.size) {
+      end(cur);
+      if (enabled) emit('done');
     }
     return { items: items.map((i) => ({ id: i.id, text: out.get(i.id) ?? null })) };
   }
@@ -141,12 +211,14 @@ export function createPageTranslator(
     },
     setEnabled(on: boolean) {
       enabled = on;
+      // Second passes asked for while off are lost, so what was still a draft is not waited for later.
+      if (!on && doc?.begun) end(doc);
       // The walker re-sends 'page' after being enabled, which resolves the source.
-      emit(!on ? 'off' : doc?.begun ? (doc.drafts.size ? 'refining' : 'done') : 'detecting');
+      emit(!on ? 'off' : doc?.begun ? 'done' : 'detecting');
     },
     // The host changed the target: the next 'page' message starts a document for it, so results for the old one are dropped.
     retarget() {
-      doc = doc && { ...doc, id: '', translating: false, begun: false, drafts: new Set(), source: null, target: getOptions().target };
+      if (doc) start(newDoc({ id: '', target: getOptions().target }));
       emit(enabled ? 'detecting' : 'off');
     },
   };

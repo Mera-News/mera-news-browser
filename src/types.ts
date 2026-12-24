@@ -23,6 +23,17 @@ export interface TranslationOptions {
   translate(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | Draft | null)[]>; // null = keep original
   /** Second pass for drafts, called with the original texts. A string replaces the draft; null keeps it. */
   refine?(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | null)[]>;
+  /** A stage ran into its time limit and was ended. At most once per page. */
+  onStalled?(e: StallEvent): void;
+}
+/** Counts and a duration only: nothing here says which page it was. */
+export interface StallEvent {
+  stage: 'translating' | 'refining';
+  ms: number;      // how long the stage, or the call that ended it, had run
+  batches: number; // first-pass calls the page made
+  refines: number; // second-pass calls the page made
+  shown: number;   // texts answered with a translation or a draft
+  drafts: number;  // drafts still waiting for a second pass
 }
 /** 'wall': a reject sent the page away (a "consent or pay" banner); the view went back and stopped handling banners. */
 export interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' | 'wall' }

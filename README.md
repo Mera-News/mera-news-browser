@@ -115,7 +115,9 @@ interface TranslationOptions {
   resolveSource(page: PageInfo): Promise<string | null>;
   translate(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | Draft | null)[]>;
   refine?(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | null)[]>;
+  onStalled?(e: StallEvent): void;
 }
+interface StallEvent { stage: 'translating' | 'refining'; ms: number; batches: number; refines: number; shown: number; drafts: number }
 interface ConsentEvent { action: 'optOut' | 'optIn'; cmp: string; result: 'done' | 'failed' | 'wall' }
 ```
 
@@ -136,7 +138,8 @@ You supply two functions.
 - `resolveSource(page)` returns the page's language code, or `null` to leave the page alone. `page.sample` is up to 2000 characters of the visible text the page would translate and `page.declaredLanguage` is the `lang` attribute. If the result is the same language as `target`, nothing is translated.
 - `translate(texts, source, target, roles)` returns one result per input, in the same order. Return `null` for a text to keep the original. It is called for one batch at a time, up to 40 texts of up to 2000 characters each, on-screen text first, then the article and headlines. A thrown error puts the state at `error` and keeps the original text. Results are cached by role and text (and `cacheTag`, if you set one), so repeated strings are translated once.
 - `roles[i]` says what the text is: `article` (the article's title or body), `headline` (a headline link on a page with no article, such as a home or section page) or `other` (menus, footers, buttons, related links, banners). The package finds the article from schema.org `Article` types in JSON-LD or microdata, `og:type`, `itemprop="articleBody"`, `<article>` and the densest block of paragraphs. A wrong guess only changes the role; what may be sent is decided by the same rules for every role. Use roles to send different text to different engines.
-- Optional `refine(texts, source, target, roles)`: return `{ draft }` from `translate()` for a text you want to improve later. The draft is shown at once; once every text on the page has its first result, drafts go to `refine()` with their original text, on-screen first. A string replaces the draft (with a short fade when it is on screen and Reduce Motion is off), `null` or a thrown error keeps it. The state is `refining` while second passes are out, then `done`. Refined results are cached, so a page seen again shows them straight away. Without `refine`, a draft is simply the result.
+- Optional `refine(texts, source, target, roles)`: return `{ draft }` from `translate()` for a text you want to improve later. The draft is shown at once, then drafts go to `refine()` with their original text, on-screen first, one call at a time beside the first pass. A string replaces the draft (with a short fade when it is on screen and Reduce Motion is off), `null` or a thrown error keeps it. The state is `refining` until the drafts on screen have had their second pass, then `done`; the rest of the page, and text it adds later, is refined without going back to `refining`. Refined results are cached, so a page seen again shows them straight away. Without `refine`, a draft is simply the result.
+- Time limits: a `translate()` or `refine()` call that has not answered in 55 seconds is given up, because the page stops waiting at 60. An unanswered `translate()` on a page that shows nothing yet puts the state at `error`; otherwise the page keeps what it shows. `refining` never lasts more than 120 seconds: then the drafts stay and the state is `done`. Time while the app is suspended does not count. Optional `onStalled(e)` hears about it, at most once per page. The event holds counts and a duration, never the page's address or text.
 
 Apple Translation, through a native module you write or install that exposes it:
 

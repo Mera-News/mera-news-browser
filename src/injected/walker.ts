@@ -23,7 +23,11 @@ let visible = new Set<Element>();
 let nextId = 0;
 let approved = false; // the host agreed to translate this document
 let enabled = true;
-let inflight = false;
+// One call of each kind at a time. Second passes do not wait for the first pass to finish: a live page adds
+// text for as long as it is open, so it may never finish.
+const inflight = { batch: false, refine: false };
+let sending: number[] = []; // the nodes of the batch that is out
+let owing = false; // the host may be waiting for a refine that says nothing on screen is left
 let ioReady = false;
 let io: IntersectionObserver | undefined;
 let mo: MutationObserver | undefined;
@@ -192,6 +196,7 @@ function register(node: Text): void {
     if (node.parentElement) io?.observe(node.parentElement);
   }
   entries.set(id, entry);
+  refineQ.delete(id); // new text needs its first pass again
   pending.add(id);
 }
 
@@ -244,7 +249,8 @@ function reapply(): void {
   for (const e of entries.values()) if (e.out !== undefined && e.node.data === e.orig) e.node.data = e.out;
 }
 
-const onScreen = (id: number) => visible.has(entries.get(id)!.node.parentElement!);
+// Without an IntersectionObserver every node counts as on screen.
+const onScreen = (id: number) => !io || visible.has(entries.get(id)!.node.parentElement!);
 
 // Visible first, then the article and its headlines, then document order. Nodes gone or now editable drop out.
 function next(q: Set<number>): number[] {
@@ -272,43 +278,64 @@ function write(id: number, text: string, fade: boolean): void {
   }
 }
 
+// Nodes on screen whose text is not final yet.
+const waiting = () => new Set([...pending, ...sending, ...refineQ].filter((id) => entries.get(id)?.node.isConnected && onScreen(id))).size;
+
 async function send(type: 'batch' | 'refine', ids: number[], q: Set<number>): Promise<void> {
-  inflight = true;
+  inflight[type] = true;
   const sent = docId;
   ids.forEach((id) => q.delete(id));
+  const asked = new Map(ids.map((id) => [id, entries.get(id)!]));
   const items = ids.map((id) => ({ id, text: entries.get(id)!.core, role: entries.get(id)!.role }));
-  let got: { id: number; text: string | null; refine?: boolean }[] = [];
+  let got: { id: number; text: string | null; refine?: boolean }[] | undefined;
   try {
-    const msg = type === 'batch' ? { type, docId: sent, items } : { type, docId: sent, items, left: q.size };
+    let msg: object = { type, docId: sent, items };
+    if (type === 'batch') sending = ids;
+    else {
+      const left = waiting();
+      owing = left > 0;
+      msg = { ...msg, left };
+    }
     const reply = await __meraPost('page', msg);
     if (Array.isArray(reply?.items)) got = reply.items;
   } catch {
     // keep what the page shows
   }
-  inflight = false;
+  inflight[type] = false;
   // A reply for an older document is dropped, but the new document's queue must still run.
   if (sent !== docId) return;
-  for (const { id, text, refine } of got) {
-    if (typeof text !== 'string' || !ids.includes(id)) continue;
+  if (type === 'batch') {
+    sending = [];
+    // No answer: the host may still have counted drafts for these nodes.
+    if (!got || got.some((x) => x.refine)) owing = true;
+  }
+  for (const { id, text, refine } of got ?? []) {
+    const e = asked.get(id);
+    // A node whose text changed meanwhile has a new entry, queued on its own.
+    if (typeof text !== 'string' || !e || entries.get(id) !== e) continue;
     write(id, text, type === 'refine');
-    const e = entries.get(id);
-    if (type === 'batch' && e) {
+    if (type === 'batch') {
       e.refine = refine === true;
       if (e.refine) refineQ.add(id);
     }
   }
 }
 
-async function pump(): Promise<void> {
-  if (inflight || !active() || !ioReady) return;
-  const ids = next(pending);
-  if (ids.length) await send('batch', ids, pending);
-  else if (pending.size) return void pump();
-  else if (refineQ.size) {
-    // Second passes wait until every node has its first one. An empty refine still goes, so the host hears the queue ended.
-    await send('refine', next(refineQ), refineQ);
-  } else return;
-  void pump();
+async function run(type: 'batch' | 'refine'): Promise<void> {
+  const q = type === 'batch' ? pending : refineQ;
+  if (inflight[type]) return;
+  const ids = next(q);
+  // An empty refine still goes once nothing on screen waits, so the host hears it.
+  if (!ids.length && q.size) return void run(type);
+  if (!ids.length && !(type === 'refine' && owing && !waiting())) return;
+  await send(type, ids, q);
+  pump();
+}
+
+function pump(): void {
+  if (!active() || !ioReady) return;
+  void run('batch');
+  void run('refine');
 }
 
 // The article was found after its nodes were sent: they go again under their new role, over what they show.
@@ -332,7 +359,7 @@ function flush(): void {
   roots = new Set();
   reclassify();
   for (const n of r) if (n.isConnected) collect(n);
-  void pump();
+  pump();
 }
 
 function onMutations(records: MutationRecord[]): void {
@@ -355,7 +382,7 @@ function start(): void {
   reclassify();
   collect(document.body);
   reapply();
-  void pump();
+  pump();
 }
 
 function newDoc(): void {
@@ -369,6 +396,8 @@ function newDoc(): void {
   byNode = new WeakMap();
   pending = new Set();
   refineQ = new Set();
+  sending = [];
+  owing = false;
   art = { signal: false, root: null, title: null };
   visible = new Set();
   nextId = 0;
@@ -380,7 +409,7 @@ function newDoc(): void {
       : new IntersectionObserver((list) => {
           for (const x of list) x.isIntersecting ? visible.add(x.target) : visible.delete(x.target);
           ioReady = true;
-          void pump();
+          pump();
         });
   docId = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   url = location.href;
@@ -417,7 +446,7 @@ function urlChanged(): void {
   retry(roles: unknown) {
     if (!Array.isArray(roles)) return;
     for (const [id, e] of entries) if (e.out === undefined && roles.includes(e.role) && e.node.isConnected) pending.add(id);
-    void pump();
+    pump();
   },
   setEnabled(on: boolean) {
     enabled = on;
