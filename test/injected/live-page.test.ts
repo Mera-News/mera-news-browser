@@ -48,7 +48,9 @@ async function open(o: { nodes: number; onScreen: number; draftMs: number; refin
     }
     return total;
   };
-  return { log, stalls, sent, text, refiningMs };
+  // As the view does it: the host first, then the page.
+  const turn = (on: boolean) => { host.setEnabled(on); (window as any).__meraTranslate.setEnabled(on); };
+  return { log, stalls, sent, text, refiningMs, turn, host };
 }
 
 // Adds a line to the page every 200 ms for as long as the test runs.
@@ -104,4 +106,28 @@ test('a page whose translations all failed stays an error', async () => {
   await jest.advanceTimersByTimeAsync(200_000);
   expect(p.log.at(-1)!.state).toBe('error');
   expect(p.stalls).toEqual([]);
+});
+
+// The host is off when the second pass reaches it, so it answers nothing; the page took those nodes off its queue.
+test.each([
+  ['after the answer came', 1_000],
+  ['before the answer came', 0],
+])('drafts whose second pass was refused while off are refined once translation is on again, %s', async (_name, gap) => {
+  let refused = 0;
+  const p = await open({ nodes: 3, onScreen: 3, draftMs: 100, refineMs: 100 });
+  const real = (globalThis as any).__meraPost;
+  (globalThis as any).__meraPost = async (c: string, m: any) => {
+    if (m.type !== 'refine' || refused++) return real(c, m);
+    p.turn(false);
+    const reply = await real(c, m);
+    await wait(500);
+    return reply;
+  };
+  await jest.advanceTimersByTimeAsync(200);
+  expect(refused).toBe(1);
+  await jest.advanceTimersByTimeAsync(gap);
+  p.turn(true);
+  await jest.advanceTimersByTimeAsync(5_000);
+  expect([0, 1, 2].map((i) => p.text(i)[0])).toEqual(['R', 'R', 'R']);
+  expect(p.log.at(-1)!.state).toBe('done');
 });

@@ -46,6 +46,16 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
   const translator = useRef(
     props.translation ? createPageTranslator(() => p.current.translation!, (s) => p.current.onTranslationState?.(s), reloadTranslation) : null,
   ).current;
+  // React may run effects again on a view that stays: its page's document is gone by then, so the page asks again.
+  const disposed = useRef(false);
+  useEffect(() => {
+    if (disposed.current) reloadTranslation();
+    disposed.current = false;
+    return () => {
+      translator?.dispose();
+      disposed.current = true;
+    };
+  }, []);
   const pageUrl = useRef(props.initialUrl);
   const wall = useRef(createConsentWallGuard()).current;
   const consentHost = useRef(

@@ -23,6 +23,7 @@ let visible = new Set<Element>();
 let nextId = 0;
 let approved = false; // the host agreed to translate this document
 let enabled = true;
+let timesOff = 0;
 // One call of each kind at a time. Second passes do not wait for the first pass to finish: a live page adds
 // text for as long as it is open, so it may never finish.
 const inflight = { batch: false, refine: false };
@@ -283,7 +284,7 @@ const waiting = () => new Set([...pending, ...sending, ...refineQ].filter((id) =
 
 async function send(type: 'batch' | 'refine', ids: number[], q: Set<number>): Promise<void> {
   inflight[type] = true;
-  const sent = docId;
+  const sent = docId, offs = timesOff;
   ids.forEach((id) => q.delete(id));
   const asked = new Map(ids.map((id) => [id, entries.get(id)!]));
   const items = ids.map((id) => ({ id, text: entries.get(id)!.core, role: entries.get(id)!.role }));
@@ -308,6 +309,9 @@ async function send(type: 'batch' | 'refine', ids: number[], q: Set<number>): Pr
     sending = [];
     // No answer: the host may still have counted drafts for these nodes.
     if (!got || got.some((x) => x.refine)) owing = true;
+  } else if (!got && offs !== timesOff) {
+    // Turned off while this was out, so the host refused it: these drafts ask again once translation is back on.
+    for (const [id, e] of asked) if (entries.get(id) === e) refineQ.add(id);
   }
   for (const { id, text, refine } of got ?? []) {
     const e = asked.get(id);
@@ -450,7 +454,7 @@ function urlChanged(): void {
   },
   setEnabled(on: boolean) {
     enabled = on;
-    if (!on) restore();
+    if (!on) { timesOff++; restore(); }
     else if (approved) start();
     else newDoc(); // the host declined earlier: ask again
   },

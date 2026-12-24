@@ -6,6 +6,8 @@
 - `translate()` and `refine()` calls are given up after 55 seconds.
 - A page whose `resolveSource` took more than a minute is translated when the answer comes, with no reload.
 - `onLoadError` payload gains `crashed`.
+- Closing the view ends its translation time limits, so `onStalled` is never called for a view that is gone.
+- Drafts whose second pass was out when translation was turned off get it once translation is on again.
 - Page translation tells your translator what each text is: `translate()` gains a fourth argument, `roles` (`article`, `headline` or `other`), so the article and headlines can go to a different engine from menus and footers. Translators that ignore it keep working.
 - Optional `refine()` second pass: return `{ draft }` from `translate()` to show a draft now and replace it once every text has its first result. New state `refining`; new option `cacheTag`; new ref method `retryUntranslated(roles)`.
 - Page translation reads text in open shadow roots, with the same skip rules as the rest of the page.

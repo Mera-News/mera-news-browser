@@ -237,5 +237,10 @@ export function createPageTranslator(
       if (doc) start(newDoc({ id: '', target: getOptions().target }));
       emit(enabled ? 'detecting' : 'off');
     },
+    // The view closed: no limit runs on and work still out lands nowhere. A new 'page' message starts afresh.
+    dispose() {
+      stopTimer();
+      doc = null;
+    },
   };
 }
