@@ -173,6 +173,7 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
 - Limits: native answers a page message with null after 60 s, so a host call is given up after 55 s
   and counts as failed, and `refining` ends after 120 s (one first pass and one second pass) whatever
   the page does. Both count seconds in which the app ran. `onStalled` reports either, once a document.
+  `resolveSource` has no limit: an answer later than that is kept and the page is told to ask again.
 - Second passes, on the page: a reply is dropped for a node whose text changed while it was out.
   A refined result is written over the draft (a 120 ms Web Animations opacity fade on the parent
   when on screen and Reduce Motion is off). `__meraTranslate.retry(roles)`, from

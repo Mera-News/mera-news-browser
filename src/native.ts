@@ -21,6 +21,11 @@ export function isBrowserAvailable(): boolean {
   return getModule() !== null;
 }
 
+/** Native reports a page it gave up on after repeated crashes as a load error with these texts. */
+export function isCrash(e: { code: number; description: string }): boolean {
+  return (e.code === 0 && e.description === 'The page stopped responding.') || (e.code === -1 && e.description === 'The page stopped working');
+}
+
 export function getNativeView(): ComponentType<any> {
   return (view ??= requireNativeViewManager('MeraBrowser'));
 }

@@ -4,6 +4,8 @@
 
 - `refining` ends when the text on screen is final, and always ends: second passes no longer wait for the whole page's first pass, a call the page stopped waiting for starts nothing, and the state lasts at most 120 seconds. New option `onStalled` reports a stage that hit its limit, with counts only.
 - `translate()` and `refine()` calls are given up after 55 seconds.
+- A page whose `resolveSource` took more than a minute is translated when the answer comes, with no reload.
+- `onLoadError` payload gains `crashed`.
 - Page translation tells your translator what each text is: `translate()` gains a fourth argument, `roles` (`article`, `headline` or `other`), so the article and headlines can go to a different engine from menus and footers. Translators that ignore it keep working.
 - Optional `refine()` second pass: return `{ draft }` from `translate()` to show a draft now and replace it once every text has its first result. New state `refining`; new option `cacheTag`; new ref method `retryUntranslated(roles)`.
 - Page translation reads text in open shadow roots, with the same skip rules as the rest of the page.

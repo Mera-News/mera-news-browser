@@ -28,6 +28,8 @@ function inTime<T>(p: Promise<T>): Promise<T> {
 export function createPageTranslator(
   getOptions: () => TranslationOptions,
   onState: (s: TranslationStateEvent) => void,
+  /** Makes the page send its first message again. */
+  askAgain: () => void = () => {},
 ) {
   const cache = new Map<string, string>(); // insertion order doubles as LRU order
   let enabled = getOptions().enabled;
@@ -43,6 +45,8 @@ export function createPageTranslator(
     ({ ...d, source: null, translating: false, begun: false, drafts: new Set(), ended: false, stalled: false, batches: 0, refines: 0, shown: 0 });
   let doc: Doc | null = null;
   let stopLimit: (() => void) | undefined;
+  // A source found after its page stopped waiting: kept for the page's next message, so it is not looked for twice.
+  let found: { url: string; source: string } | null = null;
   const emit = (state: TranslationState) => onState({ state, source: doc?.source ?? undefined, target: doc?.target ?? getOptions().target });
 
   const stopTimer = () => { stopLimit?.(); stopLimit = undefined; };
@@ -78,10 +82,21 @@ export function createPageTranslator(
     if (!enabled) { emit('off'); return { translate: false }; }
     emit('detecting');
     try {
-      const source = await o.resolveSource({ url: d.url, declaredLanguage: d.lang, sample: d.sample, sourceHint: o.sourceHint });
+      const kept = found?.url === d.url ? found!.source : null;
+      found = null;
+      const asked = Date.now();
+      const source = kept ?? (await o.resolveSource({ url: d.url, declaredLanguage: d.lang, sample: d.sample, sourceHint: o.sourceHint }));
       if (doc !== cur) return null;
+      if (!enabled) return { translate: false }; // turned off meanwhile: turning it on asks again
       if (source) cur.source = source;
       if (!source || base(source) === base(o.target)) { emit('skipped'); return { translate: false }; }
+      // The host may have waited for a download, and native answered the page long ago. Wall time: native's clock
+      // ran while the app was away too.
+      if (Date.now() - asked > REPLY_MS) {
+        found = { url: d.url, source };
+        askAgain();
+        return null;
+      }
       cur.translating = true;
       // 'translating' waits for the first batch: a page whose walker finds no text sends none.
       emit('detecting');
@@ -218,6 +233,7 @@ export function createPageTranslator(
     },
     // The host changed the target: the next 'page' message starts a document for it, so results for the old one are dropped.
     retarget() {
+      found = null;
       if (doc) start(newDoc({ id: '', target: getOptions().target }));
       emit(enabled ? 'detecting' : 'off');
     },

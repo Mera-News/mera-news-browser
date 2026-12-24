@@ -6,7 +6,7 @@ import { CONSENT_SCRIPT, TRANSLATE_SCRIPT } from './injected/generated';
 import { buildDenyScript } from './deny-script';
 import { createConsentHost } from './consent/host';
 import { createConsentWallGuard } from './consent/wall';
-import { getNativeView, isBrowserAvailable } from './native';
+import { getNativeView, isBrowserAvailable, isCrash } from './native';
 import { createPageTranslator } from './translate/page-translator';
 import type { ConsentEvent, Container, CookieMode, NativeMessage, Protections, TextRole, TranslationOptions, TranslationState, TranslationStateEvent } from './types';
 
@@ -21,7 +21,8 @@ export interface BrowserViewProps {
   onNavigation?(e: { url: string; title: string; loading: boolean; progress: number; canGoBack: boolean; canGoForward: boolean }): void;
   onExternalUrl?(e: { url: string; reason: 'scheme' | 'handoff' | 'download'; userGesture: boolean }): void;
   onPopupBlocked?(e: { url: string }): void;
-  onLoadError?(e: { url: string; code: number; description: string }): void;
+  /** crashed: the page's process kept dying and the view stopped reloading it. */
+  onLoadError?(e: { url: string; code: number; description: string; crashed: boolean }): void;
   onConsent?(e: ConsentEvent): void;
   onTranslationState?(e: TranslationStateEvent): void;
 }
@@ -41,8 +42,9 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
   const native = useRef<any>(null);
   const top = useRef<string | null>(null);
   const bridge = useRef(createBridge({ android: Platform.OS === 'android' })).current;
+  const reloadTranslation = () => native.current?.evaluateInPage('window.__meraTranslate && window.__meraTranslate.reload()');
   const translator = useRef(
-    props.translation ? createPageTranslator(() => p.current.translation!, (s) => p.current.onTranslationState?.(s)) : null,
+    props.translation ? createPageTranslator(() => p.current.translation!, (s) => p.current.onTranslationState?.(s), reloadTranslation) : null,
   ).current;
   const pageUrl = useRef(props.initialUrl);
   const wall = useRef(createConsentWallGuard()).current;
@@ -75,7 +77,7 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     prevTarget.current = t;
     translator.retarget();
     // Restores the originals and asks again, so the new target gets a new document.
-    native.current?.evaluateInPage('window.__meraTranslate && window.__meraTranslate.reload()');
+    reloadTranslation();
   }, [props.translation?.target]);
 
   useImperativeHandle(handle, () => ({
@@ -148,7 +150,7 @@ const Inner = forwardRef<BrowserViewHandle, BrowserViewProps>((props, handle) =>
     },
     onExternalUrl: (e: any) => p.current.onExternalUrl?.(e.nativeEvent),
     onPopupBlocked: (e: any) => p.current.onPopupBlocked?.(e.nativeEvent),
-    onLoadError: (e: any) => p.current.onLoadError?.(e.nativeEvent),
+    onLoadError: (e: any) => p.current.onLoadError?.({ ...e.nativeEvent, crashed: isCrash(e.nativeEvent) }),
   });
 });
 
