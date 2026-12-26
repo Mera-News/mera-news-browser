@@ -37,12 +37,16 @@ export function createPageTranslator(
   // translating: the host agreed to translate this document; begun: its first batch arrived.
   // drafts: nodes showing a draft that awaits its second pass; while any do, the document is refining.
   // ended: refining is over for this document (what is on screen is final, or the limit hit); the rest goes on quietly.
+  // shown: texts answered with a translation or a draft of one. A draft that is only the original is neither.
+  // blank: the drafts of batches that showed nothing at all; failed: their second pass brought nothing either.
+  // errored: a batch or its second pass came to nothing.
   type Doc = {
     id: string; source: string | null; target: string; translating: boolean; begun: boolean; drafts: Set<number>;
     ended: boolean; stalled: boolean; batches: number; refines: number; shown: number;
+    blank: Set<number>; failed: boolean; errored: boolean;
   };
   const newDoc = (d: Pick<Doc, 'id' | 'target'>): Doc =>
-    ({ ...d, source: null, translating: false, begun: false, drafts: new Set(), ended: false, stalled: false, batches: 0, refines: 0, shown: 0 });
+    ({ ...d, source: null, translating: false, begun: false, drafts: new Set(), ended: false, stalled: false, batches: 0, refines: 0, shown: 0, blank: new Set(), failed: false, errored: false });
   let doc: Doc | null = null;
   let stopLimit: (() => void) | undefined;
   // A source found after its page stopped waiting: kept for the page's next message, so it is not looked for twice.
@@ -69,7 +73,7 @@ export function createPageTranslator(
     stopLimit ??= after(REFINING_MS, () => {
       stall(cur, 'refining', REFINING_MS);
       end(cur);
-      emit('done');
+      emit(cur.shown ? 'done' : 'error');
     });
     emit('refining');
   };
@@ -136,14 +140,18 @@ export function createPageTranslator(
     }
     const out = new Map<number, { text: string | null; refine?: true }>();
     const misses: { id: number; text: string; role: TextRole }[] = [];
+    let kept = false;
     for (const i of d.items as { id: number; text: string; role?: string }[]) {
       const role = roleOf(i);
-      const done = hit(keyOf('r', role, cur, i.text)) ?? hit(keyOf('f', role, cur, i.text));
+      const refined = hit(keyOf('r', role, cur, i.text));
+      const done = refined ?? hit(keyOf('f', role, cur, i.text));
+      kept ||= refined !== undefined || (done !== undefined && role !== 'other');
       const draft = done === undefined && o.refine ? hit(keyOf('d', role, cur, i.text)) : undefined;
       if (done !== undefined) out.set(i.id, { text: done });
       else if (draft !== undefined) out.set(i.id, { text: draft, refine: true });
       else misses.push({ id: i.id, text: i.text, role });
     }
+    if (kept) o.onCached?.();
     if (misses.length) {
       try {
         const res = await inTime(o.translate(misses.map((m) => m.text), cur.source!, cur.target, misses.map((m) => m.role)));
@@ -155,7 +163,8 @@ export function createPageTranslator(
           } else if (r && typeof r.draft === 'string') {
             // A draft from a host with no refine is just its result.
             out.set(m.id, o.refine ? { text: r.draft, refine: true } : { text: r.draft });
-            put(keyOf(o.refine ? 'd' : 'f', m.role, cur, m.text), r.draft);
+            // The original as a draft is no first pass: kept, a revisit would never get one.
+            if (r.draft !== m.text) put(keyOf(o.refine ? 'd' : 'f', m.role, cur, m.text), r.draft);
           } else out.set(m.id, { text: null });
         });
       } catch (e) {
@@ -166,6 +175,7 @@ export function createPageTranslator(
           progress(cur);
         } else {
           if (e === LATE) stall(cur, 'translating', REPLY_MS);
+          cur.errored = true;
           emit('error');
         }
         return null;
@@ -174,13 +184,21 @@ export function createPageTranslator(
     if (doc !== cur || cur.target !== getOptions().target) return null; // the page moved on while this batch was away
     // A node sent again (a new role) may now be final. Refining starts with the first draft, not with the
     // walker's refine: on a slow phone the cloud has answered by then and the refine returns at once.
+    const items = d.items as { id: number; text: string }[];
+    const blank = (i: { id: number; text: string }) => !!out.get(i.id)?.refine && out.get(i.id)!.text === i.text;
+    const shown = items.filter((i) => (out.get(i.id)?.text ?? null) !== null && !blank(i)).length;
+    cur.shown += shown;
     for (const [id, r] of out) {
-      if (r.text !== null) cur.shown++;
       if (r.refine && !cur.ended) cur.drafts.add(id);
       else cur.drafts.delete(id);
     }
-    if (enabled) progress(cur);
-    return { items: (d.items as { id: number }[]).map((i) => ({ id: i.id, ...(out.get(i.id) ?? { text: null }) })) };
+    for (const i of items) {
+      if (!shown && blank(i)) cur.blank.add(i.id);
+      else cur.blank.delete(i.id);
+    }
+    // After an error, a batch with nothing to show does not make a page that shows nothing done.
+    if (enabled && (cur.shown || cur.drafts.size || !cur.errored)) progress(cur);
+    return { items: items.map((i) => ({ id: i.id, ...(out.get(i.id) ?? { text: null }) })) };
   }
 
   // Second passes for drafts. The walker says how many nodes on screen still wait, so 'refining' ends when
@@ -211,11 +229,22 @@ export function createPageTranslator(
         if (r !== null) put(keyOf('r', 'other', cur, m.text), r);
       });
     }
-    if (doc !== cur || cur.target !== getOptions().target) return null;
+    // Turned off meanwhile: the walker sends these again once it is back on.
+    if (doc !== cur || !enabled || cur.target !== getOptions().target) return null;
+    const blank = items.filter((i) => cur.blank.has(i.id));
+    if (blank.length) {
+      const landed = blank.filter((i) => (out.get(i.id) ?? null) !== null).length;
+      cur.shown += landed;
+      cur.failed = !landed;
+      if (landed) cur.blank.clear();
+    }
     // With no draft out there is nothing to end: the state (an error too) stands.
-    if (d.left === 0 && cur.drafts.size) {
+    if (d.left === 0 && (cur.drafts.size || cur.failed)) {
       end(cur);
-      if (enabled) emit('done');
+      // A name reads the same in both languages: its batch coming to nothing is no error on a page that shows text.
+      emit(cur.failed && !cur.shown ? 'error' : 'done');
+      cur.errored ||= cur.failed && !cur.shown;
+      cur.failed = false;
     }
     return { items: items.map((i) => ({ id: i.id, text: out.get(i.id) ?? null })) };
   }

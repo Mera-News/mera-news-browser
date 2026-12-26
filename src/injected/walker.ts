@@ -8,11 +8,11 @@ const SKIP = 'script,style,noscript,template,code,pre,svg,math,textarea,input,se
   '[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],' +
   '[translate=no],.notranslate';
 const PAYMENT = 'input[type=password],input[autocomplete^=cc-],input[autocomplete*=card i],input[autocomplete*=payment i],input[name*=card i],input[name*=payment i]';
-const MAX_BATCH = 40, MAX_CHARS = 2000, MAX_NODES = 5000, DEBOUNCE_MS = 300;
+const MAX_BATCH = 40, MAX_CHARS = 2000, MAX_NODES = 5000, DEBOUNCE_MS = 300, MAX_UNDONE = 3;
 
 type Role = 'article' | 'headline' | 'other';
-// refine: the host showed a draft and wants a second pass for this node.
-interface Entry { node: Text; orig: string; core: string; lead: string; trail: string; role: Role; out?: string; refine?: boolean }
+// refine: the host showed a draft and wants a second pass for this node. undone: times the page put the original back.
+interface Entry { node: Text; orig: string; core: string; lead: string; trail: string; role: Role; out?: string; refine?: boolean; undone?: number }
 
 let docId = '';
 let entries = new Map<number, Entry>();
@@ -57,19 +57,22 @@ const BODY_SKIP = 'aside,nav,footer,form,[role=complementary]';
 const ASIDE_CLASS = /related|share|newsletter|promo|teaser/i;
 const MIN_ARTICLE = 250, MIN_DENSE = 500, MIN_PARA = 80;
 const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,figcaption,td,div,section,article,main';
-const MIN_QUOTE = 30;
+const MIN_QUOTE = 30, MIN_TITLE = 10;
 // told: the article's title, description and full text as the page's own metadata gives them, reduced by key().
-let art: { signal: boolean; root: Element | null; title: Element | null; told: string[] } = { signal: false, root: null, title: null, told: [] };
+// name: og:title the same way, which often ends in the site's name.
+let art: { signal: boolean; root: Element | null; title: Element | null; told: string[]; name: string } = { signal: false, root: null, title: null, told: [], name: '' };
 
 const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
 // Letters and digits only: the metadata's copy of a text differs from the page's in tags, entities, quotes and spaces.
 const key = (t: string) => t.replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 const metaKey = (t: unknown) => typeof t === 'string' ? key(t.replace(/<[^>]*>|&(amp;)*#?\w+;/g, ' ')) : '';
 
+// The root path with no query is a home page; a query holding another address is a stop on the way (consent, sign-in).
+const mayBeArticle = () => !(location.pathname === '/' && !location.search)
+  && ![...new URLSearchParams(location.search).values()].some((v) => /^https?:/i.test(v));
+const isArticle = (meta: string) => norm(document.querySelector(meta)?.getAttribute('content')).toLowerCase() === 'article';
+
 function articleSignal(told: string[]): boolean {
-  // The root path with no query is a home page; a query holding another address is a stop on the way (consent, sign-in).
-  if (location.pathname === '/' && !location.search) return false;
-  if ([...new URLSearchParams(location.search).values()].some((v) => /^https?:/i.test(v))) return false;
   const types: unknown[] = [];
   const read = (n: any): void => {
     if (Array.isArray(n)) n.forEach(read);
@@ -85,7 +88,7 @@ function articleSignal(told: string[]): boolean {
   }
   if (types.some((t) => ART_TYPE.test(String(t)))) return true;
   if (document.querySelector('[itemtype*="schema.org/"][itemtype$="Article"]')) return true;
-  return norm(document.querySelector('meta[property="og:type"]')?.getAttribute('content')).toLowerCase() === 'article';
+  return isArticle('meta[property="og:type"]');
 }
 
 function lifted(el: Element): boolean {
@@ -150,16 +153,25 @@ function findTitle(root: Element | null): Element | null {
 function classify(): void {
   if (!document.body) return;
   const told = [...document.querySelectorAll('meta[name=description],meta[property="og:description"]')].map((m) => metaKey(m.getAttribute('content')));
-  const signal = articleSignal(told);
+  const page = mayBeArticle();
+  const signal = page && articleSignal(told);
   const root = findRoot(signal);
-  art = { signal, root, title: findTitle(root), told: signal ? told.filter(Boolean) : [] };
+  // Some sites give the type by name=. That only lets the metadata speak: as a full signal it would take the
+  // 'headline' role from the links of a list page that says article.
+  const dated = !!document.querySelector('meta[property="article:published_time"]');
+  const speaks = signal || (page && dated && isArticle('meta[name="og:type"]'));
+  art = {
+    signal, root, title: findTitle(root), told: speaks ? told.filter(Boolean) : [],
+    // The date tells an article from a section page that calls itself one.
+    name: speaks && dated ? metaKey(document.querySelector('meta[property="og:title"]')?.getAttribute('content')) : '',
+  };
 }
 
 // Text outside the block found (an article cut into cards, a standfirst, a body with no <p>) is the article only
 // when the page's own metadata holds its whole paragraph, word for word. A comment, a name or a greeting never is.
 function quoted(el: Element): boolean {
   const box = el.closest(BLOCK);
-  if (!box || !art.told.length) return false;
+  if (!box || !(art.told.length || art.name)) return false;
   // One answer per box while this pass runs: a box can hold thousands of text nodes. The page may change after it.
   if (!verdicts) { verdicts = new Map(); void Promise.resolve().then(() => { verdicts = undefined; }); }
   let yes = verdicts.get(box);
@@ -176,6 +188,8 @@ function holds(box: Element): boolean {
     all += e && n.data === e.out ? e.orig : n.data;
   }
   all = key(all);
+  // A title in a header, where the site's own name also stands: it must be most of og:title, from its start.
+  if (box.tagName === 'H1' && all.length >= MIN_TITLE && all.length * 2 >= art.name.length && art.name.startsWith(all)) return true;
   return all.length >= MIN_QUOTE ? art.told.some((s) => s.includes(all)) : box.tagName === 'H1' && art.told.includes(all);
 }
 
@@ -424,7 +438,12 @@ function onMutations(records: MutationRecord[]): void {
   for (const r of records) {
     if (r.type === 'characterData') {
       const e = entries.get(byNode.get(r.target as Text) ?? -1);
-      if (e && (e.node.data === e.out || e.node.data === e.orig)) continue; // our own write
+      if (e && e.node.data === e.out) continue; // our own write
+      if (e && e.node.data === e.orig) {
+        // The page put its own text back, as a site's script does when it takes over the server's page.
+        if (e.out !== undefined && (e.undone = (e.undone ?? 0) + 1) <= MAX_UNDONE && !editableNow(e.node)) e.node.data = e.out;
+        continue;
+      }
       roots.add(r.target);
     } else r.addedNodes.forEach((n) => roots.add(n));
   }
@@ -452,7 +471,7 @@ function newDoc(): void {
   refineQ = new Set();
   sending = [];
   owing = false;
-  art = { signal: false, root: null, title: null, told: [] };
+  art = { signal: false, root: null, title: null, told: [], name: '' };
   visible = new Set();
   nextId = 0;
   approved = false;

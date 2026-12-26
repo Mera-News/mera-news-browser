@@ -147,3 +147,22 @@ test('drafts that were all replaced by final text leave no limit running', async
   await jest.advanceTimersByTimeAsync(300_000);
   expect(s.stalls).toEqual([]);
 });
+
+test('the limit on a page where nothing was translated ends it in error', async () => {
+  const s = setup({ translate: async (t) => t.map((x) => ({ draft: x })) });
+  await s.page();
+  await s.batch([0]);
+  await jest.advanceTimersByTimeAsync(121_000);
+  expect(s.states.at(-1)).toBe('error');
+});
+
+test('an error stands while the page shows nothing, and a batch that brings text ends it', async () => {
+  const answers = [() => Promise.reject(new Error('x')), async () => [null], async () => ['f:t2']];
+  const s = setup({ translate: () => answers.shift()!() });
+  await s.page();
+  await s.batch([0]);
+  await s.batch([1]);
+  expect(s.states.at(-1)).toBe('error');
+  await s.batch([2]);
+  expect(s.states.at(-1)).toBe('done');
+});

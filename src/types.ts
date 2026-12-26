@@ -23,6 +23,8 @@ export interface TranslationOptions {
   translate(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | Draft | null)[]>; // null = keep original
   /** Second pass for drafts, called with the original texts. A string replaces the draft; null keeps it. */
   refine?(texts: string[], source: string, target: string, roles: TextRole[]): Promise<(string | null)[]>;
+  /** Article text of the page being shown came from the cache, with no call to translate() or refine(). */
+  onCached?(): void;
   /** A stage ran into its time limit and was ended. At most once per page. */
   onStalled?(e: StallEvent): void;
 }
@@ -32,7 +34,7 @@ export interface StallEvent {
   ms: number;      // how long the stage, or the call that ended it, had run
   batches: number; // first-pass calls the page made
   refines: number; // second-pass calls the page made
-  shown: number;   // texts answered with a translation or a draft
+  shown: number;   // texts answered with a translation or a draft of one
   drafts: number;  // drafts still waiting for a second pass
 }
 /** 'wall': a reject sent the page away (a "consent or pay" banner); the view went back and stopped handling banners. */

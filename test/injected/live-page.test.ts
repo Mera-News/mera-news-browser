@@ -12,7 +12,7 @@ const post = (n: number) => `<p id="p${n}">${LONG} ${n}</p>`;
 let stop: (() => void)[] = [];
 afterEach(() => { stop.forEach((f) => f()); stop = []; jest.useRealTimers(); });
 
-async function open(o: { nodes: number; onScreen: number; draftMs: number; refineMs: number; lose?: (m: any) => boolean; fail?: boolean }) {
+async function open(o: { nodes: number; onScreen: number; draftMs: number; refineMs: number; lose?: (m: any) => boolean; fail?: boolean; refine?: (t: string[]) => (string | null)[] }) {
   jest.useFakeTimers();
   jest.resetModules();
   document.body.innerHTML = `<article>${Array.from({ length: o.nodes }, (_, i) => post(i)).join('')}</article>`;
@@ -24,7 +24,7 @@ async function open(o: { nodes: number; onScreen: number; draftMs: number; refin
     () => ({
       target: 'en', enabled: true, resolveSource: async () => 'nl',
       translate: async (t) => { await wait(o.draftMs); if (o.fail) throw new Error('down'); return t.map((x) => ({ draft: `d:${x}` })); },
-      refine: async (t) => { await wait(o.refineMs); return t.map((x) => `R:${x}`); },
+      refine: async (t) => { await wait(o.refineMs); return o.refine?.(t) ?? t.map((x) => `R:${x}`); },
       onStalled: (e) => stalls.push(e),
     }),
     (e) => log.push({ at: Date.now() - t0, state: e.state }),
@@ -130,4 +130,16 @@ test.each([
   await jest.advanceTimersByTimeAsync(5_000);
   expect([0, 1, 2].map((i) => p.text(i)[0])).toEqual(['R', 'R', 'R']);
   expect(p.log.at(-1)!.state).toBe('done');
+});
+
+test('drafts whose second pass gave nothing as the reader had turned translation off are asked again once it is on', async () => {
+  let back = false;
+  const p = await open({ nodes: 3, onScreen: 3, draftMs: 100, refineMs: 500, refine: (t) => t.map((x) => (back ? `R:${x}` : null)) });
+  await jest.advanceTimersByTimeAsync(300);
+  p.turn(false);
+  await jest.advanceTimersByTimeAsync(1_000);
+  back = true;
+  p.turn(true);
+  await jest.advanceTimersByTimeAsync(5_000);
+  expect([0, 1, 2].map((i) => p.text(i)[0])).toEqual(['R', 'R', 'R']);
 });

@@ -173,6 +173,26 @@ test('does not overwrite a node the page changed while a batch was in flight', a
   expect(p.textContent).toBe('neu');
 });
 
+test('a page whose script puts its own text back gets the translation again, three times at most, and typed text is left alone', async () => {
+  await load('<h1>titel</h1><p>alinea</p><div id="box"><b>notitie</b></div>');
+  const node = (q: string) => document.querySelector(q)!.firstChild as Text;
+  const back = async (q: string, text: string) => { node(q).data = text; await flush(); return node(q).data; };
+  for (let i = 0; i < 3; i++) expect(await back('h1', 'titel')).toBe('TITEL');
+  expect(await back('h1', 'titel')).toBe('titel');
+  expect(await back('p', 'alinea')).toBe('ALINEA'); // counted per text
+  const box = document.getElementById('box')!;
+  box.setAttribute('contenteditable', '');
+  for (let i = 0; i < 3; i++) expect(await back('b', 'notitie')).toBe('notitie');
+  box.removeAttribute('contenteditable');
+  expect(await back('b', 'notitie')).toBe('notitie'); // those three counted
+  (window as any).__meraTranslate.setEnabled(false);
+  await flush();
+  expect(node('p').data).toBe('alinea');
+  jest.advanceTimersByTime(300);
+  await flush();
+  expect(batches()).toHaveLength(1); // nothing is asked again
+});
+
 test('respects batch limits: 40 items, 2000 chars, one batch in flight', async () => {
   const html = Array.from({ length: 100 }, (_, i) => `<p>wort ${i}</p>`).join('') + `<p>${'a'.repeat(2001)}</p>`;
   await load(html);

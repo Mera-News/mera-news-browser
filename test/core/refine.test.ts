@@ -129,3 +129,118 @@ test('a first pass with no drafts says done', async () => {
   await s.batch([['menü', 'other']]);
   expect(s.states.slice(-2)).toEqual(['translating', 'done']);
 });
+
+// A host with no first pass for a text hands out the original as its draft, to have it asked again.
+const blank = () => {
+  const translate = jest.fn(async (t: string[], _s: string, _t: string, roles: TextRole[]): Promise<any[]> =>
+    t.map((x, i) => (roles[i] === 'other' ? `f:${x}` : { draft: x })));
+  return { translate, refine: jest.fn(async (t: string[]): Promise<(string | null)[]> => t.map(() => null)) };
+};
+
+test('a draft that is only the original is not kept: a revisit gets a first pass again', async () => {
+  const host = blank();
+  const s = setup(host);
+  await s.page();
+  await s.batch([['titel', 'article']]);
+  await s.ref([['titel', 'article']], 0);
+  host.translate.mockResolvedValueOnce([{ draft: 'd:titel' }]);
+  await s.page('d2');
+  expect(await s.batch([['titel', 'article']], 'd2')).toEqual({ items: [{ id: 0, text: 'd:titel', refine: true }] });
+  await s.page('d3');
+  await s.batch([['titel', 'article']], 'd3');
+  expect(host.translate).toHaveBeenCalledTimes(2); // a real draft is kept
+});
+
+test('a batch that got nothing from either pass ends in error, not done', async () => {
+  const s = setup(blank());
+  await s.page();
+  await s.batch([['titel', 'article'], ['tekst', 'article']]);
+  expect(s.states.at(-1)).toBe('refining');
+  await s.ref([['titel', 'article'], ['tekst', 'article']], 0);
+  expect(s.states.at(-1)).toBe('error');
+  // Also when its second pass was not the last on screen, and for text that came once refining was over.
+  const t = setup(blank());
+  await t.page();
+  await t.batch([['titel', 'article']]);
+  await t.ref([['titel', 'article']], 1);
+  await t.ref([], 0);
+  expect(t.states.at(-1)).toBe('error');
+  await t.batch([['tekst', 'article']]);
+  await t.ref([['tekst', 'article']], 0);
+  expect(t.states.at(-1)).toBe('error');
+});
+
+test('one text with words is enough for done: a draft that stayed, or a later pass that landed', async () => {
+  const host = blank();
+  const s = setup(host);
+  host.translate.mockResolvedValueOnce([{ draft: 'd:titel' }, { draft: 'tekst' }]);
+  await s.page();
+  await s.batch([['titel', 'article'], ['tekst', 'article']]);
+  await s.ref([['titel', 'article'], ['tekst', 'article']], 0);
+  expect(s.states.at(-1)).toBe('done');
+  const later = blank();
+  const t = setup(later);
+  await t.page();
+  await t.batch([['titel', 'article'], ['tekst', 'article']]);
+  await t.ref([['titel', 'article']], 1);
+  later.refine.mockResolvedValueOnce(['R:tekst']);
+  await t.t.handle({ type: 'refine', docId: 'd1', left: 0, items: [{ id: 1, text: 'tekst', role: 'article' }] });
+  expect(t.states.at(-1)).toBe('done');
+});
+
+// A name reads the same in both languages: the first pass gives it back unchanged, the second gives nothing.
+const names = () => {
+  const translate = jest.fn(async (t: string[]): Promise<any[]> => t.map((x) => ({ draft: x === 'Merkel' ? x : `d:${x}` })));
+  const s = setup({ translate, refine: jest.fn(async (t: string[]): Promise<any[]> => t.map((x) => (x === 'Merkel' ? null : `R:${x}`))) });
+  const send = (type: 'batch' | 'refine', items: [number, string][], left?: number) =>
+    s.t.handle({ type, docId: 'd1', left, items: items.map(([id, text]) => ({ id, text, role: 'headline' })) });
+  return { ...s, send };
+};
+
+test('a live page that was done stays done when it adds a headline that is only a name', async () => {
+  const s = names();
+  await s.page();
+  await s.send('batch', [[0, 'titel']]);
+  await s.send('refine', [[0, 'titel']], 0);
+  expect(s.states.at(-1)).toBe('done');
+  await s.send('batch', [[1, 'Merkel']]);
+  await s.send('refine', [[1, 'Merkel']], 0);
+  expect(s.states.at(-1)).toBe('done');
+  expect(s.states).not.toContain('error');
+});
+
+test('a headline that is only a name, arriving while drafts still wait, does not end the page in error', async () => {
+  const s = names();
+  await s.page();
+  await s.send('batch', [[0, 'titel']]);
+  await s.send('batch', [[1, 'Merkel']]);
+  await s.send('refine', [[0, 'titel']], 1);
+  expect(s.states.at(-1)).toBe('refining');
+  await s.send('refine', [[1, 'Merkel']], 0);
+  expect(s.states.at(-1)).toBe('done');
+  expect(s.states).not.toContain('error');
+});
+
+test('a batch with only a name fails first, then the article translates: the page ends done', async () => {
+  const s = names();
+  await s.page();
+  await s.send('batch', [[0, 'Merkel']]);
+  await s.send('refine', [[0, 'Merkel']], 0);
+  expect(s.states.at(-1)).toBe('error');
+  await s.send('batch', [[1, 'titel']]);
+  await s.send('refine', [[1, 'titel']], 0);
+  expect(s.states.at(-1)).toBe('done');
+});
+
+test('the host hears when article text comes from the cache', async () => {
+  const onCached = jest.fn();
+  const s = setup({ onCached });
+  await s.page();
+  await s.batch([['titel', 'article'], ['menü', 'other']]);
+  await s.ref([['titel', 'article']], 0);
+  await s.page('d2');
+  await s.batch([['menü', 'other']], 'd2');
+  expect(onCached).not.toHaveBeenCalled();
+  await s.batch([['titel', 'article'], ['menü', 'other']], 'd2');
+  expect(onCached).toHaveBeenCalledTimes(1);
+});

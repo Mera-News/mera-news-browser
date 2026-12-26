@@ -361,6 +361,43 @@ test('a title in a header is article only when it is the headline the metadata g
   expectRole('other', 'Sitenaam');
 });
 
+const DATE = '<meta property="article:published_time" content="2026-12-26 09:04:55">';
+const named = (type: string, title: string, description: string, date = DATE) =>
+  `${date}<meta name="og:type" content="${type}"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}">`;
+const SHORT = 'De uitgever noemt in de rechtszaak een deel van het contract.';
+const flash = (h1: string) => `<nav><h1>Nieuws van vandaag</h1></nav><header><h1>${h1}</h1><p>Vandaag</p></header><article><div>${SHORT}</div><a href="/bron">Bron</a></article>
+  <a href="/2"><h3>Een heel ander verhaal van vandaag</h3></a>`;
+
+test('a short item whose type is given by name, with its title in a header, is article by its metadata', async () => {
+  await load(flash('Meta betaalt een uitgever'), { head: named('article', 'Meta betaalt een uitgever-36kr', SHORT) });
+  expectRole('article', 'Meta betaalt', 'De uitgever noemt');
+  expectRole('other', 'Nieuws van', 'Vandaag', 'Bron', 'Een heel ander');
+});
+
+test('a site or section name in a header is not the title, nor is any title on a home page', async () => {
+  await load(flash('Nieuwsblad Vandaag'), { head: named('article', 'Nieuwsblad Vandaag: Meta betaalt een uitgever in Californië', SHORT) });
+  expectRole('other', 'Nieuwsblad');
+  await load(flash('Politiek'), { head: named('article', 'Politiek - Blad', 'Alles over politiek') });
+  expectRole('other', 'Politiek');
+  // A section or a missing page that calls itself an article, as some do: it has no date of publication.
+  await load(flash('Binnenlands nieuws'), { head: named('article', 'Binnenlands nieuws - Blad', SHORT, '') });
+  expectRole('other', 'Binnenlands', 'De uitgever');
+  await load(flash('404 – Artikel niet gevonden'), { head: named('article', '404 – Artikel niet gevonden - Blad', SHORT, '') });
+  expectRole('other', '404', 'De uitgever');
+  await load(flash('Nieuwsblad Vandaag'), { path: '/', head: named('article', 'Nieuwsblad Vandaag', SHORT) });
+  expectRole('other', 'Nieuwsblad', 'De uitgever');
+  await load(flash('Nieuwsblad Vandaag'), { head: named('website', 'Nieuwsblad Vandaag', SHORT) });
+  expectRole('other', 'Nieuwsblad', 'De uitgever');
+});
+
+test('a type given by name takes no headline away from a list page', async () => {
+  const list = '<main><ul><li><a href="/1">Een kop over de verkiezingen van morgen in Den Haag</a></li></ul></main>';
+  await load(list, { path: '/politiek' });
+  expectRole('headline', 'Een kop');
+  await load(list, { path: '/politiek', head: named('article', 'Politiek', '') });
+  expectRole('headline', 'Een kop');
+});
+
 test('metadata is not read on a home page', async () => {
   await load(`<div>Intro ${LONG}</div>`, { path: '/', head: told({ description: `Intro ${LONG}` }) });
   expectRole('other', 'Intro');
