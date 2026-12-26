@@ -12,14 +12,14 @@ const upper = (m: Msg) => m.type === 'page' ? { translate: true } : { items: m.i
 
 // Each load re-runs the script in the same window: undo what the previous run installed.
 const realPush = history.pushState, realReplace = history.replaceState;
-const listeners: [string, any][] = [];
+const listeners: [string, any, any][] = [];
 const realAdd = window.addEventListener.bind(window);
-window.addEventListener = ((t: string, l: any, o?: any) => { listeners.push([t, l]); realAdd(t, l, o); }) as any;
+window.addEventListener = ((t: string, l: any, o?: any) => { listeners.push([t, l, o]); realAdd(t, l, o); }) as any;
 const observers: MutationObserver[] = [];
 const RealMO = window.MutationObserver;
 (window as any).MutationObserver = (globalThis as any).MutationObserver = class extends RealMO { constructor(cb: any) { super(cb); observers.push(this); } };
 function reset() {
-  listeners.splice(0).forEach(([t, l]) => window.removeEventListener(t, l));
+  listeners.splice(0).forEach(([t, l, o]) => window.removeEventListener(t, l, o));
   observers.splice(0).forEach((o) => o.disconnect());
   history.pushState = realPush; history.replaceState = realReplace;
 }
@@ -307,4 +307,21 @@ test('a shadow root keeps every exclusion and its text joins the sample', async 
   window.dispatchEvent(new Event('popstate'));
   await flush();
   expect(posts.filter((p) => p.type === 'page').at(-1).sample).toBe('draussen im schatten tief');
+});
+
+test('text already in the page that a tap reveals is translated, once, and typed text there is not', async () => {
+  await load(`<style>.shut ~ * { display: none }</style><p>eins</p><div><button class="shut">mehr</button>
+    <p>zwei</p><p style="visibility:hidden" id="v">drei</p><div contenteditable="true">getippt</div></div>`);
+  const sentTexts = () => batches().flatMap((b) => b.items.map((i: Msg) => i.text));
+  expect(sentTexts()).toEqual(['eins', 'mehr']);
+  const button = document.querySelector('button')!;
+  // As a page does: its own handler reveals, and may stop the event.
+  button.addEventListener('click', (e) => { e.stopPropagation(); button.className = ''; document.getElementById('v')!.style.visibility = ''; });
+  button.click();
+  button.click();
+  await flush();
+  jest.advanceTimersByTime(500);
+  await flush();
+  expect(sentTexts()).toEqual(['eins', 'mehr', 'zwei', 'drei']);
+  expect(document.getElementById('v')!.textContent).toBe('DREI');
 });

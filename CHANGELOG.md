@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Text that was in the page but hidden, and shown by a tap (a "Continue reading" button), is now translated.
+- An article cut into separate cards, its standfirst, and a body with no paragraph tags are now marked `article` where the page's own metadata (JSON-LD, description) holds the same text. Everything marked `article` before still is.
 - `refining` ends when the text on screen is final, and always ends: second passes no longer wait for the whole page's first pass, a call the page stopped waiting for starts nothing, and the state lasts at most 120 seconds. New option `onStalled` reports a stage that hit its limit, with counts only.
 - `translate()` and `refine()` calls are given up after 55 seconds.
 - A page whose `resolveSource` took more than a minute is translated when the answer comes, with no reload.

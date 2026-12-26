@@ -164,6 +164,12 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   with no article signal. While a signalled article has no root yet, the walker classifies again on
   each mutation flush; once found, nodes whose role changed are sent again with their original text.
   A new document (including a `pushState` route) starts classification afresh.
+- Text the root misses (an article cut into cards, a standfirst, a body with no `<p>`, a title in a
+  header) is `article` only when the page's own metadata holds its whole paragraph word for word,
+  compared by letters and digits: `headline`, `description` and `articleBody` of the JSON-LD article,
+  `description` and `og:description`. Paragraphs under 30 letters are not looked up, except an h1 equal
+  to one of them. Only on a page with an article signal. A page without that metadata keeps the roles
+  above: position, tag or class names never add text, since comments and account lines share them.
 - Second passes: a batch reply item may carry `refine: true` (the host returned a `{ draft }`). The
   walker sends `refine` messages (same item shape, plus `left`, the nodes on screen that still wait
   after this message) beside its batches, one of each kind at a time: a live page adds text for as
@@ -181,6 +187,10 @@ Not blocked on purpose: ads, ad measurement, popups opened by a tap.
   `cacheTag|kind|role|source|target|text`, kind `f` (final), `d` (draft), `r` (refined; role-free).
 - The walker enters open shadow roots (banners and widgets draw there) and observes each one it
   finds; the ancestor skip check climbs from a shadow root to its host.
+- Text already in the page that a tap reveals adds no node, so 500 ms after a click (at most one
+  pass per 500 ms) the walker reads the body again for text nodes it does not hold yet. In the article
+  root these are `article` only in a `<p>` whose tags and classes up to the root, at least one class
+  among them, are those of a paragraph already read as `article`; the metadata rule applies too.
 - `src/consent/host.ts` answers autoconsent's `init` with its config and the rules that match the
   frame's URL. Autoconsent runs with `isMainWorld: true` on both platforms, so it never asks the
   host to evaluate code. In accept mode, rules that hide a banner are dropped, so acceptance always

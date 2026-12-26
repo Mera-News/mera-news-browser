@@ -16,6 +16,7 @@ interface Entry { node: Text; orig: string; core: string; lead: string; trail: s
 
 let docId = '';
 let entries = new Map<number, Entry>();
+const apart = new WeakSet<Text>(); // text a tap revealed that is not one of the article's own paragraphs
 let byNode = new WeakMap<Text, number>();
 let pending = new Set<number>();
 let refineQ = new Set<number>();
@@ -55,18 +56,29 @@ const NOT_BODY = 'aside,nav,footer,form,figure';
 const BODY_SKIP = 'aside,nav,footer,form,[role=complementary]';
 const ASIDE_CLASS = /related|share|newsletter|promo|teaser/i;
 const MIN_ARTICLE = 250, MIN_DENSE = 500, MIN_PARA = 80;
-let art: { signal: boolean; root: Element | null; title: Element | null } = { signal: false, root: null, title: null };
+const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,figcaption,td,div,section,article,main';
+const MIN_QUOTE = 30;
+// told: the article's title, description and full text as the page's own metadata gives them, reduced by key().
+let art: { signal: boolean; root: Element | null; title: Element | null; told: string[] } = { signal: false, root: null, title: null, told: [] };
 
 const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
+// Letters and digits only: the metadata's copy of a text differs from the page's in tags, entities, quotes and spaces.
+const key = (t: string) => t.replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+const metaKey = (t: unknown) => typeof t === 'string' ? key(t.replace(/<[^>]*>|&(amp;)*#?\w+;/g, ' ')) : '';
 
-function articleSignal(): boolean {
+function articleSignal(told: string[]): boolean {
   // The root path with no query is a home page; a query holding another address is a stop on the way (consent, sign-in).
   if (location.pathname === '/' && !location.search) return false;
   if ([...new URLSearchParams(location.search).values()].some((v) => /^https?:/i.test(v))) return false;
   const types: unknown[] = [];
   const read = (n: any): void => {
     if (Array.isArray(n)) n.forEach(read);
-    else if (n && typeof n === 'object') { types.push(...[].concat(n['@type'] ?? [])); read(n['@graph']); }
+    else if (n && typeof n === 'object') {
+      const own: unknown[] = [].concat(n['@type'] ?? []);
+      types.push(...own);
+      if (own.some((t) => ART_TYPE.test(String(t)))) told.push(metaKey(n.headline), metaKey(n.description), metaKey(n.articleBody));
+      read(n['@graph']);
+    }
   };
   for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
     try { read(JSON.parse(s.textContent ?? '')); } catch {}
@@ -137,9 +149,34 @@ function findTitle(root: Element | null): Element | null {
 
 function classify(): void {
   if (!document.body) return;
-  const signal = articleSignal();
+  const told = [...document.querySelectorAll('meta[name=description],meta[property="og:description"]')].map((m) => metaKey(m.getAttribute('content')));
+  const signal = articleSignal(told);
   const root = findRoot(signal);
-  art = { signal, root, title: findTitle(root) };
+  art = { signal, root, title: findTitle(root), told: signal ? told.filter(Boolean) : [] };
+}
+
+// Text outside the block found (an article cut into cards, a standfirst, a body with no <p>) is the article only
+// when the page's own metadata holds its whole paragraph, word for word. A comment, a name or a greeting never is.
+function quoted(el: Element): boolean {
+  const box = el.closest(BLOCK);
+  if (!box || !art.told.length) return false;
+  // One answer per box while this pass runs: a box can hold thousands of text nodes. The page may change after it.
+  if (!verdicts) { verdicts = new Map(); void Promise.resolve().then(() => { verdicts = undefined; }); }
+  let yes = verdicts.get(box);
+  if (yes === undefined) verdicts.set(box, yes = holds(box));
+  return yes;
+}
+let verdicts: Map<Element, boolean> | undefined;
+
+function holds(box: Element): boolean {
+  let all = '';
+  const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n = texts.nextNode() as Text | null; n; n = texts.nextNode() as Text | null) {
+    const e = entries.get(byNode.get(n) ?? -1);
+    all += e && n.data === e.out ? e.orig : n.data;
+  }
+  all = key(all);
+  return all.length >= MIN_QUOTE ? art.told.some((s) => s.includes(all)) : box.tagName === 'H1' && art.told.includes(all);
 }
 
 // A link that reads as a headline: one sentence of text in a heading, list item or teaser, not in navigation.
@@ -153,9 +190,22 @@ function headlineLink(el: Element, text: string): boolean {
   return !!a.closest('h1,h2,h3,h4,li,article,[class*=teaser],[class*=card],[class*=story]');
 }
 
+// Tags and classes from the element up to the article block.
+function path(el: Element): string {
+  let s = '';
+  for (let p: Element | null = el; p && p !== art.root; p = p.parentElement) s += `${p.tagName}.${p.getAttribute('class') ?? ''}>`;
+  return s;
+}
+
 function roleOf(node: Text): Role {
   const el = up(node);
   if (!el) return 'other';
+  const role = apart.has(node) ? 'other' : placed(node, el);
+  return role === 'other' && quoted(el) ? 'article' : role;
+}
+
+// The role a text's place in the page gives it.
+function placed(node: Text, el: Element): Role {
   if (art.title?.contains(el)) return 'article';
   if (art.root?.contains(el)) {
     for (let p: Element | null = el; p && p !== art.root; p = p.parentElement) {
@@ -181,9 +231,10 @@ function register(node: Text): void {
   const data = node.data;
   const core = data.trim();
   if (!core || core.length > MAX_CHARS || !/\p{L}/u.test(core) || iconLike(node, core)) return;
+  let id = byNode.get(node);
+  if (id === undefined && nextId >= MAX_NODES) return;
   const i = data.indexOf(core);
   const entry: Entry = { node, orig: data, core, lead: data.slice(0, i), trail: data.slice(i + core.length), role: roleOf(node) };
-  let id = byNode.get(node);
   const prev = id === undefined ? undefined : entries.get(id);
   // A node still showing its original or our translation keeps its entry (re-collect, DOM move).
   if (id !== undefined && prev && (data === prev.orig || data === prev.out)) {
@@ -191,7 +242,6 @@ function register(node: Text): void {
     return;
   }
   if (id === undefined) {
-    if (nextId >= MAX_NODES) return;
     id = nextId++;
     byNode.set(node, id);
     if (node.parentElement) io?.observe(node.parentElement);
@@ -402,7 +452,7 @@ function newDoc(): void {
   refineQ = new Set();
   sending = [];
   owing = false;
-  art = { signal: false, root: null, title: null };
+  art = { signal: false, root: null, title: null, told: [] };
   visible = new Set();
   nextId = 0;
   approved = false;
@@ -438,6 +488,27 @@ function newDoc(): void {
     })
     .catch(() => {});
 }
+
+// A tap can reveal text already in the page ("Continue reading"), which adds no node: look once more after it.
+// Inside the article block it can be an account box too, so only a paragraph with the tags and classes of those
+// already read takes its role from its place, and bare tags prove nothing.
+let tapped: ReturnType<typeof setTimeout> | undefined;
+window.addEventListener('click', () => {
+  tapped ??= setTimeout(() => {
+    tapped = undefined;
+    if (!active() || !document.body || nextId >= MAX_NODES) return;
+    if (timer) { clearTimeout(timer); flush(); } // text the tap added is read as any new text
+    const shown = [...textNodes(document.body)].filter((t) => !byNode.has(t) && t.data.trim());
+    const place = (t: Text) => { const p = up(t)?.closest('p'); return p && art.root?.contains(p) ? path(p) : ''; };
+    const read = new Set(shown.length ? [...entries.values()].filter((e) => e.role === 'article' && e.core.length >= MIN_PARA).map((e) => place(e.node)) : []);
+    for (const t of shown) {
+      const at = place(t);
+      if (!/\.[^>]/.test(at) || !read.has(at)) apart.add(t);
+      register(t);
+    }
+    pump();
+  }, 500);
+}, true); // capture: a page's handler may stop the event
 
 let url = '';
 function urlChanged(): void {
