@@ -244,6 +244,12 @@ The package itself sends nothing anywhere. The platform's own web view (WebKit o
 
 **Does it work in Expo Go?** No. It is a native module.
 
+## Contributing
+
+Issues and pull requests are welcome. See `CONTRIBUTING.md`. Report a security problem to contact@mera.news, not in a public issue.
+
+Follow Mera News on [LinkedIn](https://www.linkedin.com/company/mera-labs-b-v/), [Instagram](https://www.instagram.com/mera_news_nl), [X](https://x.com/meranewsnl), [YouTube](https://www.youtube.com/@MeraLabsBV) and [Reddit](https://www.reddit.com/r/MeraNews/). It is made by [Abhijeet Chakraborty](https://www.linkedin.com/in/abhijeet1403/) in Amsterdam.
+
 ## Licence
 
 Copyright Mera Labs B.V.

@@ -1,6 +1,6 @@
 # Security
 
-Report a vulnerability privately to security@mera.news. Please do not open a public issue for it.
+Report a vulnerability privately to contact@mera.news. Please do not open a public issue for it.
 
 Include the platform and version, what you did and what happened. A small reproduction helps.
 
