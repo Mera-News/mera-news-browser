@@ -261,4 +261,4 @@ The licence does not cover the Mera News and Mera Protocol names and logos. See 
 To use the code without sharing your own, see `COMMERCIAL.md`.
 To contribute, see `CONTRIBUTING.md`.
 
-It bundles `@duckduckgo/autoconsent` (MPL-2.0) and `tldts` (MIT), which keep their own licences; see `NOTICE` and `THIRD_PARTY_LICENSES`.
+It bundles `@duckduckgo/autoconsent` (MPL-2.0) and `tldts` (MIT), which keep their own licences, and `src/consent/dpg-rule.ts` is adapted from autoconsent and stays under MPL-2.0; see `NOTICE` and `THIRD_PARTY_LICENSES`.

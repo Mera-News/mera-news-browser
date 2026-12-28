@@ -13,3 +13,10 @@ One built file in this repository contains third-party code: src/injected/genera
 CONSENT_SCRIPT string is a minified bundle that includes @duckduckgo/autoconsent. That code stays
 under MPL-2.0. Its source is in the npm package, at the version pinned in package.json, and at the
 address above.
+
+One source file is adapted from @duckduckgo/autoconsent and stays under MPL-2.0:
+src/consent/dpg-rule.ts, a changed copy of its dpgmedia-nl rule.
+
+The page markup in test/fixtures/consent/dpgmedia.html comes from DPG Media's consent page and
+belongs to its owner. It is test data. The licence of this repository does not cover it, and Mera Labs
+B.V. gives no permission to reuse it.

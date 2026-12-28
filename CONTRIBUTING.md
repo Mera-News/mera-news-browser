@@ -44,6 +44,8 @@ Smallest code that works. Comment only why, not what. No new option without a us
 // Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 ```
 
+A file with code copied or adapted from another project keeps that project's licence header instead, and is named in `NOTICE`.
+
 ## Contribution terms
 
 By opening a pull request you confirm that:
