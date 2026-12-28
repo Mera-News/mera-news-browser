@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 /** @jest-environment-options {"url": "https://news.example/live-1"} */
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 // The walker and the page translator together, on a long live page: a fake host with a slow second engine.
 import { createPageTranslator } from '../../src/translate/page-translator';
 import type { StallEvent } from '../../src/types';

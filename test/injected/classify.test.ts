@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  * @jest-environment-options {"url": "https://news.example/artikel/123"}
  */
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 // Which text the walker marks as the article, a headline or other, on pages shaped like real news sites.
 
 export {};

@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 
 // A "consent or pay" banner answers a reject by sending the reader to a subscribe or sign-in page,
 // whose own banner is rejected again: a loop. A reject followed at once by the top page leaving

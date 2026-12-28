@@ -1,9 +1,15 @@
-Copyright 2026 Mera Labs B.V.
+Copyright Mera Labs B.V.
 
-mera-news-browser is licensed under the Mozilla Public License 2.0 (see LICENSE).
+mera-news-browser is open source under the GNU Affero General Public License v3.0 (AGPL-3.0-only).
+See LICENSE. LICENSE-EXCEPTIONS.md adds permissions, and TRADEMARK.md covers the names and logos.
 
-It bundles:
-- @duckduckgo/autoconsent, MPL-2.0, DuckDuckGo
+It uses third-party code, which keeps its own licence:
+- @duckduckgo/autoconsent, MPL-2.0, DuckDuckGo, https://github.com/duckduckgo/autoconsent
 - tldts, MIT
 
 Their licence texts are in THIRD_PARTY_LICENSES.
+
+One built file in this repository contains third-party code: src/injected/generated.ts. Its
+CONSENT_SCRIPT string is a minified bundle that includes @duckduckgo/autoconsent. That code stays
+under MPL-2.0. Its source is in the npm package, at the version pinned in package.json, and at the
+address above.

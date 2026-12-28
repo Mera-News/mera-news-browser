@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 import { createConsentWallGuard } from '../../src/consent/wall';
 
 const article = 'https://news.example.com/world/story.html?utm_source=app';

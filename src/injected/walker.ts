@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 // Page translator: runs in the main frame, swaps leaf text nodes for the host's translations.
 export {}; // a module, so its names stay out of the global scope
 declare const __meraPost: (channel: 'page', data: unknown) => Promise<any>;

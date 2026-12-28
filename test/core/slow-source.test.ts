@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 // A host whose resolveSource waits for a model download: the page stops waiting for the answer at 60 s.
 import { createPageTranslator } from '../../src/translate/page-translator';
 import type { TranslationState } from '../../src/types';

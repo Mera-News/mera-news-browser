@@ -246,4 +246,19 @@ The package itself sends nothing anywhere. The platform's own web view (WebKit o
 
 ## Licence
 
-MPL-2.0. You can use it in an app under any licence. If you change a file from this package, share your changes to that file under MPL-2.0. Your own code stays yours. It bundles `@duckduckgo/autoconsent` (MPL-2.0) and `tldts` (MIT); see `NOTICE` and `THIRD_PARTY_LICENSES`.
+Copyright Mera Labs B.V.
+
+This code is open source under the GNU Affero General Public License v3.0 (AGPL-3.0-only). See `LICENSE`.
+
+In short: you may run it, change it, share it and sell it. If you pass it on, changed or not, you
+must offer the people who get it the source code under the same licence. If you change it and let
+people use your version over a network, you must offer them its source code too. Running an unchanged
+copy as a service does not require that. This summary is not the licence. The `LICENSE` file is.
+
+`LICENSE-EXCEPTIONS.md` adds permissions for closed platform components.
+
+The licence does not cover the Mera News and Mera Protocol names and logos. See `TRADEMARK.md`.
+To use the code without sharing your own, see `COMMERCIAL.md`.
+To contribute, see `CONTRIBUTING.md`.
+
+It bundles `@duckduckgo/autoconsent` (MPL-2.0) and `tldts` (MIT), which keep their own licences; see `NOTICE` and `THIRD_PARTY_LICENSES`.

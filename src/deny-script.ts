@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 import { DENY_PERMISSIONS_SCRIPT } from './injected/generated';
 
 // WebViews cannot add a Sec-GPC header to subresources, so the signal is the page-visible property only.

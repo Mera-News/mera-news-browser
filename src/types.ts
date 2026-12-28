@@ -1,4 +1,4 @@
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 /** Safety protections; a missing field means on. Read when the view is built. */
 export interface Protections { permissions?: boolean; motionSensors?: boolean; dialogLimit?: boolean; httpsUpgrade?: boolean }
 export type CookieMode = 'off' | 'reject' | 'accept';

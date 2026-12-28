@@ -41,16 +41,23 @@ Cookie banner rules come from [autoconsent](https://github.com/duckduckgo/autoco
 Smallest code that works. Comment only why, not what. No new option without a user who needs it. Every new source file (`.ts`, `.tsx`, `.js`, `.mjs`, `.swift`, `.kt`, `.gradle`) starts with:
 
 ```
-// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// Copyright Mera Labs B.V. SPDX-License-Identifier: AGPL-3.0-only
 ```
 
-## Licence of contributions
+## Contribution terms
 
-Contributions are accepted under MPL-2.0, the licence of the project. Sign off each commit to certify the [Developer Certificate of Origin](https://developercertificate.org/):
+By opening a pull request you confirm that:
 
-```sh
-git commit -s
-```
+1. You wrote the contribution yourself, or you have the right to submit it.
+2. If your employer has rights in what you write, you have its permission to contribute.
+3. You keep the copyright in your contribution.
+4. You grant Mera Labs B.V. a perpetual, worldwide, non-exclusive, royalty-free, irrevocable
+   licence to use, copy, modify, publish, distribute and sublicense your contribution, including
+   under any patent claims of yours that it would otherwise infringe. Mera Labs B.V. may do so as
+   part of this project or of any other Mera Labs product, under this repository's licence or under
+   any other licence terms, commercial ones included.
+
+Tick the box in the pull request to say you agree. A pull request without it is not merged.
 
 ## Releases
 
